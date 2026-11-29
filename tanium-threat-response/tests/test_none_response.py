@@ -50,7 +50,8 @@ def _install_pyoaev_stub():
     sys.modules["pyoaev.helpers"] = helpers
 
 
-with patch.dict(sys.modules):
+# Dependencies such as six can register finders during the temporary import.
+with patch.object(sys, "meta_path", sys.meta_path.copy()), patch.dict(sys.modules):
     _install_pyoaev_stub()
     from tanium_threat_response import api_handler
     from tanium_threat_response.openaev_tanium_threat_response import (
@@ -196,7 +197,9 @@ class NoneResponseTest(TestCase):
         original = api_handler.requests.get
         api_handler.requests.get = fake_get
         try:
-            result = handler._query("get", "/plugin/products/threat-response/api/v1/alerts")
+            result = handler._query(
+                "get", "/plugin/products/threat-response/api/v1/alerts"
+            )
         finally:
             api_handler.requests.get = original
 
