@@ -41,26 +41,11 @@ poetry install
 
 ### Creating a new collector
 
-#### Project setup
-Assuming a new collector by the name of `new_collector`, create a skeleton directory with:
-```shell
-poetry new new_collector
-```
+Start from the [collector template](template/README.md): follow
+[Creating a new collector](CONTRIBUTING.md#creating-a-new-collector) in the
+contributing guide.
 
-#### `pyoaev` dependency
 Collectors declare the released `pyoaev` version directly in their `pyproject.toml`.
-
-Navigate to the new directory and edit `pyproject.toml`.
-```shell
-vim new_collector/pyproject.toml
-```
-(or open the file in your favourite editor).
-
-Add the current released version as a direct dependency:
-```toml
-[tool.poetry.dependencies]
-pyoaev = "<latest pyoaev release on PyPI>"
-```
 
 ### Simultaneous development on pyoaev and a collector
 The collectors repository is set to assume that in the event of a simultaneous development work on both `pyoaev`
