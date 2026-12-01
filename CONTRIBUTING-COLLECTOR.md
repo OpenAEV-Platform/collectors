@@ -1,7 +1,19 @@
 # Contribution Guide: Creating a New Collector for OpenAEV
 
 ## Overview
-A collector integrates a security tool (EDR, XDR, SIEM, etc.) with the OpenAEV platform, fetching relevant data and transforming it into a standard format for analysis and validation. Each collector runs as a standalone service, following a common architecture and interface.
+A collector connects a security tool (EDR, XDR, SIEM, etc.) to the OpenAEV platform. On a schedule, it:
+- fetches the alerts or events the tool raised;
+- matches them against the expectations OpenAEV is waiting for;
+- reports whether each attack was detected or prevented.
+
+Each collector runs as a standalone service.
+
+Every collector starts from the [collector template](template/README.md), which splits a collector in two:
+
+- the **generic collector** (`src/collector/`), reused as is: scheduling, fetching the expectations, matching, and uploading results and traces;
+- the **source** (`src/source/`), written for each tool: how to fetch its data and how to read it.
+
+This guide explains how a collector works. To create one step by step, see [Creating a new collector](CONTRIBUTING.md#creating-a-new-collector).
 
 ## Collector Anatomy
 
@@ -9,22 +21,18 @@ A collector integrates a security tool (EDR, XDR, SIEM, etc.) with the OpenAEV p
 
 ```mermaid
 flowchart TD
-    A[Admin configures tool credentials] --> B[Admin starts the collector]
-    B --> C{Connectivity check}
-    C -- ✅ Success --> D[Collector registers with OpenAEV]
-    C -- ❌ Failure --> E[Log error & retry with backoff]
-    E --> C
-    D --> F[Daemon loop starts]
-    F --> G[Fetch expectations from OpenAEV]
-    G --> H{Expectations available?}
-    H -- No --> I[Sleep for configured period]
+    A[Admin configures the collector settings] --> B[Admin starts the collector]
+    B --> D[Collector registers with OpenAEV]
+    D --> F[Processing cycle starts]
+    F --> G[Fetch the collector's pending expectations from OpenAEV]
+    G --> H{Supported expectations?}
+    H -- No --> I[Sleep for the configured period]
     I --> F
-    H -- Yes --> J[Extract time window from expectations]
-    J --> K[Fetch alerts/events from tool API]
-    K --> L[Match alerts to expectations]
-    L --> M[Convert matched alerts to detections]
-    M --> N[Bulk update expectations in OpenAEV]
-    N --> O[Create & submit traces to OpenAEV]
+    H -- Yes --> K[Fetch alerts/events from the tool]
+    K --> L[Match each alert against each expectation's signatures]
+    L --> M[Build a detected/prevented result per expectation]
+    M --> N[Upload the results to OpenAEV]
+    N --> O[Upload a trace for each matched alert]
     O --> I
 ```
 
@@ -37,98 +45,127 @@ graph TB
     end
 
     subgraph Collector Service
-        COLLECTOR[Collector<br><i>CollectorDaemon</i>]
-        EXP_MGR[ExpectationManager<br><i>GenericExpectationManager</i>]
-        EXP_SVC[ExpectationService<br><i>Tool-specific</i>]
-        FETCHER[AlertFetcher<br><i>services/</i>]
-        CLIENT[ClientAPI<br><i>services/</i>]
-        CONVERTER[Converter<br><i>services/</i>]
-        TRACE_MGR[TraceManager<br><i>collector/</i>]
+        subgraph "Generic collector (src/collector)"
+            COLLECTOR[BaseCollector<br><i>pyoaev CollectorDaemon</i>]
+            ENGINE[BasicCollectorEngine<br><i>engines/basic.py</i>]
+            HANDLER[SourceHandler<br><i>models/source.py</i>]
+            UPLOADERS[ExpectationUploader / TraceUploader<br><i>internals/</i>]
+        end
+        subgraph "Source (src/source, tool-specific)"
+            FETCHER[Data fetcher<br><i>DataFetcherProtocol</i>]
+            DATA[Source data<br><i>SourceDataProtocol</i>]
+            SIGS[SUPPORTED_SIGNATURES]
+        end
+        SETTINGS[ConfigLoader<br><i>models/settings</i>]
     end
 
     subgraph Security Tool
         TOOL_API[Security Tool API]
     end
 
-    COLLECTOR --> EXP_MGR
-    EXP_MGR --> EXP_SVC
-    EXP_MGR --> TRACE_MGR
-    EXP_SVC --> FETCHER
-    EXP_SVC --> CONVERTER
-    FETCHER --> CLIENT
-    CLIENT --> TOOL_API
+    COLLECTOR --> SETTINGS
+    COLLECTOR --> ENGINE
+    ENGINE --> HANDLER
+    ENGINE --> UPLOADERS
+    HANDLER --> FETCHER
+    HANDLER --> DATA
+    ENGINE --> SIGS
+    FETCHER --> TOOL_API
+    FETCHER --> DATA
 
     COLLECTOR <--> OAEV_API
-    EXP_MGR --> OAEV_API
-    TRACE_MGR --> OAEV_API
+    ENGINE --> OAEV_API
+    UPLOADERS --> OAEV_API
 ```
+
+- **`BaseCollector`** loads the settings, registers the collector with OpenAEV and runs the engine every period.
+- **`BasicCollectorEngine`** runs a processing cycle:
+  1. it fetches the expectations and keeps the types it supports;
+  2. it optionally splits them into batches;
+  3. it calls the source and matches the data with pyoaev's `OpenAEVDetectionHelper`;
+  4. it uploads the results, then the traces.
+- **`SourceHandler`** is the interface between the engine and the source. `BaseCollector` accepts a custom one (`source_handler_model`), or a custom engine (`engine_model`), for collectors that need different matching or processing.
+- **`ExpectationUploader` / `TraceUploader`** extend `ResilientUploader`. Each sends one bulk request and, if that fails, falls back to one request per item.
+- The **source** is the only part a typical collector writes:
+  - the data fetcher queries the tool;
+  - the source data class reads one alert;
+  - `SUPPORTED_SIGNATURES` lists the signature types the tool can match, such as `parent_process_name` or `start_date`.
 
 ### Sequence Diagram
 
 ```mermaid
 sequenceDiagram
-    participant Collector
+    participant BaseCollector
     participant OpenAEV API
-    participant ExpectationManager
-    participant ExpectationService
+    participant Engine as BasicCollectorEngine
+    participant Source as SourceHandler + source
     participant Tool API
 
-    Note over Collector: Initialization
-    Collector->>Tool API: Validate connectivity
-    Collector->>OpenAEV API: Register collector
+    Note over BaseCollector: Initialization
+    BaseCollector->>OpenAEV API: Register collector
 
-    loop Every <period> seconds
-        Collector->>ExpectationManager: process_expectations()
-        ExpectationManager->>OpenAEV API: Fetch expectations
-        ExpectationManager->>ExpectationService: handle_expectations(expectations)
-        
-        ExpectationService->>Tool API: Fetch alerts for time window
-        Tool API-->>ExpectationService: Alerts/Events
-        
-        loop For each expectation
-            ExpectationService->>ExpectationService: Match & Convert
+    loop Every <period>
+        BaseCollector->>Engine: run_engine()
+        Engine->>OpenAEV API: Fetch pending expectations
+        Engine->>Engine: Keep supported expectation types (optional batches)
+
+        Engine->>Source: get_source_data(data fetcher)
+        Source->>Tool API: fetch_data()
+        Tool API-->>Source: Alerts/Events
+        Source-->>Engine: List of source data
+
+        loop For each expectation and each alert
+            Engine->>Source: to_oaev_data(), match the expectation's signatures
+            Engine->>Source: is_detected() / is_prevented()
         end
-        
-        ExpectationService-->>ExpectationManager: List[ExpectationResult]
-        ExpectationManager->>OpenAEV API: Bulk update expectations
-        ExpectationManager->>OpenAEV API: Submit traces
+
+        Engine->>OpenAEV API: Bulk update expectations (one by one if the bulk call fails)
+        Engine->>OpenAEV API: Bulk create traces for matched alerts
     end
 ```
 
 ## Inputs
 Collectors require configuration to connect to both OpenAEV and the target security tool. Inputs include:
 
-- **OpenAEV connection**: URL and API token (see `config.yml`)
-- **Collector metadata**: Unique collector ID, log level, etc.
-- **Tool-specific settings**: API keys, FQDN, credentials, etc.
+- **OpenAEV connection**: URL, API token, and a tenant ID on multi-tenant platforms.
+- **Collector metadata**: a unique collector ID, a name, the period, the log level, etc.
+- **Tool-specific settings** (the `source` section): API URL, credentials, search time window, etc.
 
-Example (`config.yml`):
+The collector reads its settings from **one** of these sources: the first one it finds is used, and the others are ignored.
+1. `src/.env`
+2. `src/config.yml`
+3. Environment variables
+
+Example (`src/config.yml`):
 ```yaml
 openaev:
   url: 'http://localhost:8081'
   token: '<your-openaev-token>'
 
 collector:
-  id: 'Palo Alto Cortex XDR'
-  log_level: 'debug'
+  id: '<unique-uuid-v4>'
+  name: 'My Tool'
+  period: 'PT2M'
+  log_level: 'info'
 
-palo_alto_cortex_xdr:
-  fqdn: '<xdr-fqdn>'
-  api_key: '<api-key>'
-  api_key_id: <id>
-  api_key_type: 'standard'
+source:
+  api_url: 'https://my-tool.example'
+  time_window: 'PT1H'
+  expectation_batch_size: 50
 ```
+
+The same settings as environment variables: `OPENAEV_URL`, `COLLECTOR_ID`, `SOURCE_API_URL`, and so on.
 
 ## Expected Outputs
 Collectors must produce:
-- **Traces**: Structured records of expectation validation (see below)
-- **Logs**: Informational, debug, and error logs for observability
-- **Processing summaries**: Counts of processed, valid, invalid, and skipped expectations
-
-Traces are sent to OpenAEV via the API, using a standard model (see `ExpectationTrace`).
+- **Results**: for each expectation the collector handled, a detected/prevented verdict (`is_success`) and a result text, sent with the expectations' bulk update.
+  - An expectation whose processing failed gets no result. Errors are never uploaded as "Not Detected" or "Not Prevented".
+- **Traces**: for each expectation met by a matched alert, a link to that alert in the tool (see below).
+- **Logs**: informational, debug and error logs for observability.
+- **Processing summaries**: counts of received, supported, processed and valid expectations for each cycle.
 
 ## What Are Traces?
-A **trace** is a record that links an expectation (what should be detected/prevented) to an actual alert or event in the security tool. Traces provide evidence that an expectation was met (or not) and are critical for validation and reporting.
+A **trace** links an expectation (what should be detected or prevented) to the alert or event in the security tool that met it. Traces are the evidence behind a result and are shown in OpenAEV.
 
 A trace includes:
 - Expectation ID
@@ -137,7 +174,7 @@ A trace includes:
 - Alert link (URL to the alert in the tool)
 - Date/time (ISO format)
 
-Example (Python model):
+The source provides the alert's part through `to_traces_data()`, which returns a `TraceData` with the alert name, link and date. The generic collector turns it into an `ExpectationTrace` (`src/collector/models/expectations.py`) and uploads it:
 ```python
 class ExpectationTrace(BaseModel):
     inject_expectation_trace_expectation: str  # Expectation ID
@@ -147,103 +184,26 @@ class ExpectationTrace(BaseModel):
     inject_expectation_trace_date: str         # ISO date string
 ```
 
-## Step-by-Step: Creating a Collector
-1. **Scaffold**: The easiest way to start is by copying the `collector-boilerplate` directory:
-   ```bash
-   cp -r collector-boilerplate my-collector
-   cd my-collector
-   ```
-   Alternatively, use Poetry to create a new package and follow the directory structure of existing collectors.
+## Creating a Collector
+Follow [Creating a new collector](CONTRIBUTING.md#creating-a-new-collector) in the contributing guide. In short:
 
-2. **Implement config loading**: Use Pydantic for robust configuration management. Define your models in `src/models/settings/`.
-   ```python
-   # src/models/settings/my_collector_configs.py
-   from pydantic import Field, SecretStr
-   from .base_settings import ConfigBaseSettings
+1. Copy the template.
+2. Write the source:
+   - a data fetcher (`fetch_data()`);
+   - a source data class (`to_oaev_data()`, `to_traces_data()`, `is_detected()`, `is_prevented()`);
+   - `SUPPORTED_SIGNATURES`.
+3. Wire the collector entry point and add your settings.
+4. Replace the template's names, then test.
 
-   class MyCollectorSettings(ConfigBaseSettings):
-       api_key: SecretStr
-       endpoint: str
-   ```
-   Then implement the `ConfigLoader` to handle YAML and environment variables.
-
-3. **Build the Collector class**: Inherit from `CollectorDaemon`. In `_setup`, initialize your services and the `GenericExpectationManager`.
-   ```python
-   # src/collector/collector.py
-   from pyoaev.daemons import CollectorDaemon
-   from pyoaev.helpers import OpenAEVDetectionHelper
-   from src.collector.expectation_manager import GenericExpectationManager
-   from src.services.expectation_service import ExpectationService
-
-   class Collector(CollectorDaemon):
-       def _setup(self):
-           super()._setup()
-           self.expectation_service = ExpectationService(config=self.config)
-           self.expectation_manager = GenericExpectationManager(
-               oaev_api=self.api,
-               collector_id=self.get_id(),
-               expectation_service=self.expectation_service,
-           )
-           self.oaev_detection_helper = OpenAEVDetectionHelper(
-               logger=self.logger,
-               relevant_signatures_types=self.expectation_service.get_supported_signatures(),
-           )
-
-       def _process_callback(self):
-           self.expectation_manager.process_expectations(
-               detection_helper=self.oaev_detection_helper
-           )
-   ```
-
-4. **Implement ExpectationService**: This is where the core logic resides. It must implement `handle_expectations` and `get_supported_signatures`.
-   ```python
-   # src/services/expectation_service.py
-   class ExpectationService:
-       def handle_expectations(self, expectations, detection_helper):
-           # 1. Fetch alerts from tool API
-           # 2. Match alerts to expectations using detection_helper
-           # 3. Return List[ExpectationResult]
-           pass
-   ```
-
-5. **Implement Alert Fetching & Conversion**:
-   - Create a `ClientAPI` class for HTTP communication with the security tool.
-   - Create an `AlertFetcher` to handle pagination and data retrieval.
-   - Create a `Converter` to transform tool-specific data into the OpenAEV format.
-
-6. **Implement trace creation**: Use a `TraceBuilder` utility to create `ExpectationTrace` objects.
-   ```python
-   # src/services/utils/trace_builder.py
-   from src.collector.models import ExpectationTrace
-   
-   class TraceBuilder:
-       @staticmethod
-       def create_trace(alert):
-           return ExpectationTrace(
-               inject_expectation_trace_expectation=...,
-               inject_expectation_trace_source_id=...,
-               # ...
-           )
-   ```
-
-7. **Testing**: Use `pytest` for unit and integration tests. Add factories for easy object creation.
-   ```bash
-   poetry run pytest
-   ```
-
-8. **Documentation**: Update the README and provide config samples.
-   ```markdown
-   # My Collector
-   Example configuration:
-   ...
-   ```
+To work on the template itself, see [`template/CONTRIBUTING.md`](template/CONTRIBUTING.md).
 
 ## Best Practices
 - Always validate and sanitize all inputs.
 - Never hardcode secrets in code or config samples.
 - Keep functions focused and well-named.
-- Follow the repo’s linting and formatting requirements.
-- Document any new configuration options.
+- Follow the repo's linting and formatting requirements: run `isort`, `black` and `flake8` from the repository root.
+- Document any new configuration options in the sample files and the README.
+- Keep the generic collector (`src/collector/`) unchanged when you can. Put tool-specific logic in the source, or in a custom source handler or engine.
 - Use semantic versioning for releases.
 
-For more details, see the Palo Alto Cortex XDR collector as a reference implementation.
+For a reference, see the [template](template/) and the collectors built from it.
