@@ -102,6 +102,131 @@ def test_web_base_url_must_be_an_http_url(
         _ConfigLoaderSplunkES()
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://:8000",
+        "https://user:pass@splunk-web.example.com",
+        "https://user@splunk-web.example.com",
+        "https://:pass@splunk-web.example.com",
+        "https://@splunk-web.example.com",
+        "https://splunk-web.example.com/splunk?x=1",
+        "https://splunk-web.example.com?",
+        "  https://splunk-web.example.com/?  ",
+        "https://splunk-web.example.com/splunk#section",
+        "https://splunk-web.example.com#",
+    ],
+    ids=[
+        "port-without-host",
+        "userinfo",
+        "user-only",
+        "password-only",
+        "empty-userinfo",
+        "query",
+        "empty-query",
+        "padded-empty-query",
+        "fragment",
+        "empty-fragment",
+    ],
+)
+def test_web_base_url_that_breaks_or_leaks_into_links_is_rejected(
+    monkeypatch, required_env, value
+):  # type: ignore
+    """A Splunk Web URL without a host, with credentials, or with a query or
+    fragment delimiter fails at startup.
+    """
+    # Arrange
+    monkeypatch.setenv("SPLUNKES_WEB_BASE_URL", value)
+
+    # Act / Assert
+    with pytest.raises(ValidationError, match="SPLUNKES_WEB_BASE_URL"):
+        _ConfigLoaderSplunkES()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("https://[::1]:8000", "https://[::1]:8000"),
+        (
+            "https://splunk-web.example.com/a@b",
+            "https://splunk-web.example.com/a@b",
+        ),
+        (
+            "https://splunk-web.example.com/a%3Fb",
+            "https://splunk-web.example.com/a%3Fb",
+        ),
+        (
+            "https://splunk-web.example.com/a%23b",
+            "https://splunk-web.example.com/a%23b",
+        ),
+        ("HTTPS://splunk-web.example.com", "HTTPS://splunk-web.example.com"),
+        ("https://splunk-web.example.com/", "https://splunk-web.example.com/"),
+        (
+            "https://splunk-web.example.com:8443/splunk",
+            "https://splunk-web.example.com:8443/splunk",
+        ),
+        ("http://splunk-web.example.com", "http://splunk-web.example.com"),
+        ("https://proxy.example.com/splunk/", "https://proxy.example.com/splunk/"),
+        (
+            "https://splunk-web.example.com:8089",
+            "https://splunk-web.example.com:8089",
+        ),
+        (
+            "  https://splunk-web.example.com/splunk/  ",
+            "https://splunk-web.example.com/splunk/",
+        ),
+    ],
+    ids=[
+        "ipv6",
+        "at-in-path",
+        "encoded-query-in-path",
+        "encoded-fragment-in-path",
+        "uppercase-scheme",
+        "trailing-slash",
+        "proxy-path-with-port",
+        "http",
+        "proxy-path-trailing-slash",
+        "management-port",
+        "padded",
+    ],
+)
+def test_web_base_url_that_opens_in_a_browser_is_kept(
+    monkeypatch, required_env, value, expected
+):  # type: ignore
+    """A valid Splunk Web URL, including proxy paths, IPv6 hosts and encoded or
+    @ characters in the path, is loaded trimmed and otherwise unchanged.
+    """
+    # Arrange
+    monkeypatch.setenv("SPLUNKES_WEB_BASE_URL", value)
+
+    # Act
+    config = _ConfigLoaderSplunkES()
+
+    # Assert
+    assert config.web_base_url == expected  # noqa: S101
+
+
+def test_rejected_web_base_url_error_does_not_echo_credentials(
+    monkeypatch, required_env
+):  # type: ignore
+    """Rejecting a Splunk Web URL with credentials must not copy the password
+    into the startup error message.
+    """
+    # Arrange
+    monkeypatch.setenv(
+        "SPLUNKES_WEB_BASE_URL", "https://user:s3cr3t@splunk-web.example.com"
+    )
+
+    # Act
+    with pytest.raises(ValidationError) as excinfo:
+        _ConfigLoaderSplunkES()
+
+    # Assert
+    messages = [error["msg"] for error in excinfo.value.errors()]
+    assert messages  # noqa: S101
+    assert all("s3cr3t" not in message for message in messages)  # noqa: S101
+
+
 def test_logging_is_disabled_by_default(monkeypatch, required_env):  # type: ignore
     """Without the Logging settings, Logging is off and no index is set."""
     # Act

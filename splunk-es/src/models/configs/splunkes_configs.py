@@ -168,21 +168,30 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
     @field_validator("web_base_url")
     @classmethod
     def _check_web_base_url(cls, value: Optional[str]) -> Optional[str]:
-        """Require an http(s) URL with a host, so the trace links open in a browser.
+        """Require a plain http(s) URL with a host, so the trace links open in a browser.
 
         Raises:
-            ValueError: If the URL has no http(s) scheme or no host.
+            ValueError: If the URL has no http(s) scheme or no host, carries
+                credentials, or contains a query or fragment delimiter.
 
         """
         if value is None:
             return value
-        parsed = urlparse(value.strip())
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        url = value.strip()
+        parsed = urlparse(url)
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.hostname
+            or "@" in parsed.netloc
+            or "?" in url
+            or "#" in url
+        ):
             raise ValueError(
-                "SPLUNKES_WEB_BASE_URL must be an http(s) URL with a host, e.g. "
-                f"https://splunk.company.com, got {value!r}"
+                "SPLUNKES_WEB_BASE_URL must be an http(s) URL with a host and "
+                "without credentials, query or fragment, e.g. "
+                "https://splunk.company.com"
             )
-        return value.strip()
+        return url
 
     @field_validator("logging_max_interval")
     @classmethod
