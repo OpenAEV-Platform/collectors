@@ -86,6 +86,6 @@ jobs:
             echo "> install dev and test dependencies"
             python -m poetry install --only=test
             echo "> reinstalling runtime dependencies"
-            python -m poetry install --no-root
+            python -m poetry install --without=dev,test
             echo "> run pytest through coverage"
             python -m coverage run -m pytest -v
