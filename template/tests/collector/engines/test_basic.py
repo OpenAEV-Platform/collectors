@@ -372,9 +372,6 @@ class TestBasicCollectorEngine(unittest.TestCase):
             source.data_fetcher_model(source_handler.config)
         )
 
-        self.assertEqual(source_handler.serialize_as_oaevdata._mock_call_count, 3)
-        source_handler.serialize_as_oaevdata.assert_called_with(data_element)
-
         self.assertEqual(
             source_handler.get_expectation_signature_groups._mock_call_count, 3
         )
@@ -387,6 +384,9 @@ class TestBasicCollectorEngine(unittest.TestCase):
         source_handler.get_expectation_signature_groups.assert_called_with(
             source.signatures, expectation3
         )
+
+        self.assertEqual(source_handler.serialize_as_oaevdata._mock_call_count, 3)
+        source_handler.serialize_as_oaevdata.assert_called_with(data_element)
 
         source_handler.get_alert_data_from_oaev_data.assert_called_with(
             source.signatures,
