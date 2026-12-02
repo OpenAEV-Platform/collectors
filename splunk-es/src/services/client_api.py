@@ -122,8 +122,7 @@ def _normalize_whitespace(template: str) -> str:
 
 
 class _SplunkTokenAuth(requests.auth.AuthBase):
-    """Authenticate with a Splunk authentication token, as a Bearer token.
-    """
+    """Authenticate with a Splunk authentication token, as a Bearer token."""
 
     def __init__(self, token: str) -> None:
         self._token = token
