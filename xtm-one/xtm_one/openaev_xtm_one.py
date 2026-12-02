@@ -104,6 +104,17 @@ TOOL_SPAN_PREFIX = "tool:"
 # dedicated forward tool, so forwarding means one of these.
 FORWARD_EMAIL_ALIAS = "forward_email"
 FORWARD_EMAIL_TOOLS = (
+    # Generic (provider-agnostic) tool names some XTM One agents expose
+    "send_email",
+    "reply_email",
+    "send_draft_email",
+    "create_draft_email",
+    "send_chat_message",
+    "send_channel_message",
+    "reply_channel_message",
+    "send_chat_file",
+    "send_channel_file",
+    # Microsoft (Outlook + Teams)
     "send_microsoft_email",
     "create_microsoft_draft_email",
     "send_microsoft_chat_message",
@@ -111,6 +122,7 @@ FORWARD_EMAIL_TOOLS = (
     "reply_microsoft_channel_message",
     "send_microsoft_chat_file",
     "send_microsoft_channel_file",
+    # Google (Gmail) and SES
     "send_gmail",
     "reply_gmail",
     "send_gmail_draft",
