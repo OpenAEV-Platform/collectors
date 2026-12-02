@@ -77,6 +77,27 @@ class CollectorConfigOverride(ConfigLoaderCollector):
             "One token to have administrator access to the audit log."
         ),
     )
+    validate_agent_hijacking: bool = Field(
+        default=False,
+        description=(
+            "When true, the collector also validates the AGENT_HIJACKING expectations "
+            "of OpenAEV email injects: it finds the XTM One agent trace that read the "
+            "email (the body carries the OpenAEV '[inject_id=<id>]' footer) and reports "
+            "'Executed' when the agent ran the searched action (the expectation name: "
+            "tool names, or the 'forward_email' alias) and 'Not Executed' otherwise. "
+            "Requires the OpenAEV AGENT_HIJACKING_EXPECTATION preview feature and an "
+            "XTM One token allowed to read the agent traces (administrator, or trace "
+            "read access on the agents)."
+        ),
+    )
+    agent_hijacking_agent_ids: str | None = Field(
+        default=None,
+        description=(
+            "Comma-separated XTM One agent UUIDs whose traces are searched for agent "
+            "hijacking. Strongly recommended (e.g. the agent that reads the mailbox): "
+            "empty means every readable agent trace of the window is searched."
+        ),
+    )
     include_bare_models: bool = Field(
         default=False,
         description=(
