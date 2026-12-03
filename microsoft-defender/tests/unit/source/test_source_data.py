@@ -145,18 +145,22 @@ class TestAlert(unittest.TestCase):
 
         self.assertTrue(alert.is_detected())
 
-        for status in ["inProgress", "resolved"]:
-            alert.status = status
-            self.assertTrue(alert.is_prevented())
-
-        for status in ["unknown", "new", "unknownFutureValue"]:
+        # the triage status never makes an alert prevented (collectors#730)
+        for status in [
+            "unknown",
+            "new",
+            "inProgress",
+            "resolved",
+            "unknownFutureValue",
+        ]:
             alert.status = status
             self.assertFalse(alert.is_prevented())
+            self.assertEqual(alert.prevented_evidences_data(), [])
 
         # a blocked evidence alone never makes the whole alert prevented: it is
         # correlated with the expectation first (prevented_evidences_data)
         alert.status = "unknown"
-        for remediation_status in ["prevented", "blocked"]:
+        for remediation_status in ["prevented", "blocked", "remediated"]:
             alert.evidence[0].remediation_status = remediation_status
             self.assertFalse(alert.is_prevented())
             prevented = alert.prevented_evidences_data()
@@ -169,7 +173,6 @@ class TestAlert(unittest.TestCase):
         for remediation_status in [
             "none",
             "notFound",
-            "remediated",
             "unknownFutureValue",
             "active",
             "pendingApproval",

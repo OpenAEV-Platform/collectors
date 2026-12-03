@@ -7,7 +7,9 @@ from pydantic import BaseModel, Discriminator, Field, Tag
 from pydantic.networks import IPvAnyAddress
 from pyoaev.signatures.types import SignatureTypes
 
-PREVENTED_STATUSES = ("prevented", "blocked")
+# detectionStatus or remediationStatus values that mean Defender stopped the
+# activity; the README states the same rule (collectors#730)
+PREVENTED_STATUSES = ("prevented", "blocked", "remediated")
 
 
 class BaseEvidence(BaseModel):

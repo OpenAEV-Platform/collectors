@@ -224,12 +224,15 @@ class Alert(BaseModel):
         )
 
     def is_prevented(self) -> bool:
-        """Determine if the threat is/has been prevented as a whole.
+        """An alert is never prevented as a whole.
 
-        A prevented evidence is not enough here: it must be correlated with the
-        expectation first (prevented_evidences_oaev_data, collectors#675).
+        Its triage status (new, inProgress, resolved) only says whether an
+        analyst or an automated investigation handled it, never whether Defender
+        blocked the activity (collectors#730). Prevention comes from evidence
+        alone, correlated with the expectation one evidence at a time
+        (prevented_evidences_oaev_data, collectors#675).
         """
-        return self.status in ["inProgress", "resolved"]
+        return False
 
     def is_detected(self) -> bool:
         """By essence, the element is detected if an alert has been created."""
