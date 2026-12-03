@@ -15,7 +15,9 @@ class TestAlertProcessing(unittest.TestCase):
         self.assertEqual(object_zero.raw, data_zero)
 
         self.assertTrue(object_zero.is_detected())
-        self.assertTrue(object_zero.is_prevented())
+        # resolved, but no evidence blocked anything: not prevented (#730)
+        self.assertFalse(object_zero.is_prevented())
+        self.assertEqual(object_zero.prevented_evidences_oaev_data(), [])
 
         evidences = object_zero._extract_evidences()
         self.assertTrue(

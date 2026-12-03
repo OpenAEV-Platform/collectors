@@ -6,7 +6,7 @@ build-backend = "poetry.core.masonry.api"
 
 [project]
 name = "openaev-lakera-guard-collector"
-version = "3.261118.0"
+version = "3.261201.0"
 description = "A Collector validating Lakera Guard (Check Point AI Security) detection/prevention of AI adversarial injects"
 readme = "README.md"
 authors = [
@@ -35,7 +35,7 @@ packages = [
 pydantic = ">=2.13,<3"
 pydantic-settings = ">=2.14,<3"
 requests = ">=2.33,<3"
-pyoaev = "3.261118.0"
+pyoaev = "3.261201.0"
 
 [tool.poetry.dependencies.python-slugify]
 version = ">=8.0.4,<9"
@@ -51,6 +51,11 @@ mypy = "^1.17.1"
 pip-audit = "^2.9.0"
 pre-commit = "^4.6.0"
 ruff = "^0.14.13"
+
+[tool.poetry.group.test.dependencies]
+coverage = "^7.13.5"
+pytest = "^9.1.1"
+polyfactory = "^2.22.2"
 
 [tool.ruff]
 exclude = [

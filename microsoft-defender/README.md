@@ -181,8 +181,10 @@ On each run, the collector:
    names.
 4. Updates each matched expectation:
    - DETECTION: marked `Detected` when a matching alert is found, otherwise `Not Detected` once the expectation expires.
-   - PREVENTION: marked `Prevented` when the matching evidence `LastRemediationState` is one of `Prevented`, `Blocked`,
-     or `Remediated`, otherwise `Not Prevented`.
+   - PREVENTION: marked `Prevented` when an alert evidence that itself matches the expectation has a `detectionStatus`
+     or `remediationStatus` of `prevented`, `blocked` or `remediated`, otherwise `Not Prevented`. The alert triage
+     status (`new`, `inProgress`, `resolved`) is never used: an alert Defender only detected stays `Not Prevented` once
+     an analyst or an automated investigation handles it.
 5. Creates an expectation trace for each match, including the alert title and a direct link to the alert in the Defender
    portal (`https://security.microsoft.com/alerts/<AlertId>`).
 
@@ -192,9 +194,13 @@ Expectations that remain unmatched after the 45-minute window are marked as fail
 
 - Required permission: an Entra ID (Azure AD) application with the Microsoft Graph **`SecurityAlert.Read.All`**
   application permission, with admin consent granted.
+- Optional permission: **`ThreatHunting.Read.All`** (application, admin consent) enables the drill-down below; without
+  it the drill-down is skipped (one warning per fetch) and matching works on the alert evidences alone.
 - API endpoints used:
   - `POST https://login.microsoftonline.com/<tenant_id>/oauth2/v2.0/token` (OAuth2 client-credentials authentication)
   - `GET /security/alerts_v2` (Microsoft Graph Security Alerts v2)
+  - `POST /security/runHuntingQuery` (advanced hunting drill-down, only for alerts whose process evidences name a child
+    tool and no implant, or alerts with device evidence only such as custom detections)
 - Reference: [Microsoft Graph permissions reference](https://learn.microsoft.com/en-us/graph/permissions-reference) and
   [alerts v2](https://learn.microsoft.com/en-us/graph/api/resources/security-alert).
 
@@ -208,5 +214,17 @@ graph query, and the matching decisions. A common cause of "nothing detected" is
 - The collector only reads recent activity (a 45-minute sliding window); it is designed to validate expectations shortly
   after an inject runs, not to back-fill historical data.
 - Only `File` and `Process` evidence types are considered when correlating alerts with the implant process tree.
+- Process evidences of one alert are chained by device, `processId` / `parentProcessId` and the parent creation time:
+  a child tool (`reg.exe`, `cmd.exe`) whose ancestor is the implant matches the implant's `parent_process_name`. A file
+  evidence whose name or path contains the implant name counts as a process-name hit. When an alert carries only
+  child-tool process evidence, the collector reads its ancestry with one advanced hunting query on `DeviceProcessEvents`
+  (same device and process id, a 4-minute window around the process creation, at most 50 queries per fetch). A failed
+  drill-down postpones the expectations to the next cycle, never a "Not Detected" verdict. Hostname and IP addresses
+  alone never match.
+- An alert with device evidence only (a custom detection rule maps device, user or mailbox entities, never a process)
+  is drilled down by device and time: one advanced hunting query on `DeviceProcessEvents` for its `mdeDeviceId`, in its
+  `firstActivityDateTime` .. `lastActivityDateTime` window widened by 2 minutes on each side (at most 6 hours), keeping
+  at most 50 rows that name an OpenAEV implant. The implant name of the expected inject must be in those rows: the host
+  and the time alone never match. Identical queries run once per fetch and share the 50-query cap.
 - The required Microsoft permissions and endpoints reflect the current implementation. Microsoft may change its API over
   time, so always confirm against the official documentation before deploying.
