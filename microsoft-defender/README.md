@@ -181,8 +181,10 @@ On each run, the collector:
    names.
 4. Updates each matched expectation:
    - DETECTION: marked `Detected` when a matching alert is found, otherwise `Not Detected` once the expectation expires.
-   - PREVENTION: marked `Prevented` when the matching evidence `LastRemediationState` is one of `Prevented`, `Blocked`,
-     or `Remediated`, otherwise `Not Prevented`.
+   - PREVENTION: marked `Prevented` when an alert evidence that itself matches the expectation has a `detectionStatus`
+     or `remediationStatus` of `prevented`, `blocked` or `remediated`, otherwise `Not Prevented`. The alert triage
+     status (`new`, `inProgress`, `resolved`) is never used: an alert Defender only detected stays `Not Prevented` once
+     an analyst or an automated investigation handles it.
 5. Creates an expectation trace for each match, including the alert title and a direct link to the alert in the Defender
    portal (`https://security.microsoft.com/alerts/<AlertId>`).
 

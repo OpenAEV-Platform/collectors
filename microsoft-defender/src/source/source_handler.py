@@ -100,10 +100,11 @@ class DefenderSourceHandler(SourceHandler):
         expectation: DetectionExpectation | PreventionExpectation,
         data: SourceDataProtocol,
     ) -> tuple[bool, bool]:
-        """Detection: any matched alert. Prevention: the alert is handled
-        (inProgress, resolved), or one evidence Defender blocked or prevented
-        matches the expectation by itself (collectors#675): a blocked process
-        unrelated to the expected implant never validates the prevention.
+        """Detection: any matched alert. Prevention: one evidence Defender
+        blocked, prevented or remediated matches the expectation by itself
+        (collectors#675): a blocked process unrelated to the expected implant
+        never validates the prevention, and the alert triage status (inProgress,
+        resolved) never does either (collectors#730).
         """
         matchflag, breakflag = super().match_expectation_and_sourcedata(
             expectation, data
