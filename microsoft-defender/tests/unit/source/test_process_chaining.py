@@ -462,3 +462,195 @@ class TestDrilldown(unittest.TestCase):
         results = engine._process_batch([expectation])
 
         self.assertEqual(results, [])
+
+
+class TestDeviceDrilldown(unittest.TestCase):
+    """Custom-detection alerts carry device evidence only (collectors#737)."""
+
+    def _fetcher(self, mock_session_class, mock_auth_client):
+        return TestDrilldown()._fetcher(mock_session_class, mock_auth_client)
+
+    def _custom_detection_alert(self) -> Alert:
+        alert = _alert("Chisel tunnel started by powershell", [_device()])
+        alert.first_activity_date_time = alert.last_activity_date_time - timedelta(
+            minutes=4
+        )
+        return alert
+
+    def _rows_response(self, rows: list[dict]) -> MagicMock:
+        response = MagicMock()
+        response.status_code = 200
+        response.json.return_value = {"results": rows}
+        return response
+
+    def test_alert_with_device_evidence_only_needs_a_device_drilldown(self):
+        alert = self._custom_detection_alert()
+        self.assertEqual(alert.device_ids(), [DEVICE])
+        self.assertFalse(fetcher_module.DefenderDataFetcher.needs_drilldown(alert))
+        self.assertTrue(
+            fetcher_module.DefenderDataFetcher.needs_device_drilldown(alert)
+        )
+
+    def test_alert_with_process_evidence_needs_no_device_drilldown(self):
+        alert = TestDrilldown()._reg_only_alert()
+        self.assertFalse(
+            fetcher_module.DefenderDataFetcher.needs_device_drilldown(alert)
+        )
+
+    def test_device_hunting_query_is_bounded_by_device_window_and_implant(self):
+        alert = self._custom_detection_alert()
+        query = fetcher_module.DefenderDataFetcher.build_device_hunting_query(
+            alert, DEVICE
+        )
+        self.assertIn("DeviceProcessEvents", query)
+        self.assertIn(f'DeviceId == "{DEVICE}"', query)
+        self.assertIn("2026-11-25T20:54:00+00:00", query)
+        self.assertIn("2026-11-25T21:02:00+00:00", query)
+        self.assertIn('startswith "oaev-implant-"', query)
+        self.assertIn("take 50", query)
+
+    def test_device_hunting_query_refuses_an_unexpected_device_id(self):
+        alert = self._custom_detection_alert()
+        self.assertIsNone(
+            fetcher_module.DefenderDataFetcher.build_device_hunting_query(
+                alert, 'x" or 1==1'
+            )
+        )
+
+    def test_device_hunting_query_window_is_capped(self):
+        alert = self._custom_detection_alert()
+        alert.first_activity_date_time = alert.last_activity_date_time - timedelta(
+            days=2
+        )
+        query = fetcher_module.DefenderDataFetcher.build_device_hunting_query(
+            alert, DEVICE
+        )
+        self.assertIn("2026-11-25T14:58:00+00:00", query)
+
+    @patch.object(fetcher_module, "MSGraphAuthClient")
+    @patch.object(fetcher_module, "Session")
+    def test_rows_naming_the_implant_make_the_alert_match(
+        self, mock_session_class, mock_auth_client
+    ):
+        fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
+        session.post.return_value = self._rows_response(
+            [
+                {
+                    "FileName": "powershell.exe",
+                    "InitiatingProcessFileName": f"{IMPLANT}.exe",
+                    "InitiatingProcessParentFileName": "svchost.exe",
+                }
+            ]
+        )
+        alert = self._custom_detection_alert()
+        self.assertFalse(_matches(alert))
+
+        fetcher.drill_down([alert])
+
+        session.post.assert_called_once()
+        self.assertEqual(alert.drilldown_process_names, [f"{IMPLANT}.exe"])
+        self.assertTrue(_matches(alert))
+        self.assertFalse(_matches(alert, OTHER_IMPLANT))
+
+    @patch.object(fetcher_module, "MSGraphAuthClient")
+    @patch.object(fetcher_module, "Session")
+    def test_rows_naming_another_inject_do_not_match(
+        self, mock_session_class, mock_auth_client
+    ):
+        fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
+        session.post.return_value = self._rows_response(
+            [
+                {
+                    "FileName": "powershell.exe",
+                    "InitiatingProcessFileName": f"{OTHER_IMPLANT}.exe",
+                    "InitiatingProcessParentFileName": "svchost.exe",
+                }
+            ]
+        )
+        alert = self._custom_detection_alert()
+
+        fetcher.drill_down([alert])
+
+        self.assertFalse(_matches(alert))
+
+    @patch.object(fetcher_module, "MSGraphAuthClient")
+    @patch.object(fetcher_module, "Session")
+    def test_no_rows_means_no_match(self, mock_session_class, mock_auth_client):
+        fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
+        session.post.return_value = self._rows_response([])
+        alert = self._custom_detection_alert()
+
+        fetcher.drill_down([alert])
+
+        self.assertEqual(alert.drilldown_process_names, [])
+        self.assertFalse(_matches(alert))
+
+    @patch.object(fetcher_module, "MSGraphAuthClient")
+    @patch.object(fetcher_module, "Session")
+    def test_rows_without_an_implant_name_are_ignored(
+        self, mock_session_class, mock_auth_client
+    ):
+        fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
+        session.post.return_value = self._rows_response(
+            [
+                {
+                    "FileName": "powershell.exe",
+                    "InitiatingProcessFileName": "svchost.exe",
+                    "InitiatingProcessParentFileName": "services.exe",
+                }
+            ]
+        )
+        alert = self._custom_detection_alert()
+
+        fetcher.drill_down([alert])
+
+        self.assertEqual(alert.drilldown_process_names, [])
+
+    @patch.object(fetcher_module, "MSGraphAuthClient")
+    @patch.object(fetcher_module, "Session")
+    def test_identical_device_queries_run_once_per_fetch(
+        self, mock_session_class, mock_auth_client
+    ):
+        fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
+        session.post.return_value = self._rows_response(
+            [{"InitiatingProcessFileName": f"{IMPLANT}.exe"}]
+        )
+        alerts = [self._custom_detection_alert(), self._custom_detection_alert()]
+
+        fetcher.drill_down(alerts)
+
+        session.post.assert_called_once()
+        self.assertTrue(all(_matches(alert) for alert in alerts))
+
+    @patch.object(fetcher_module, "MSGraphAuthClient")
+    @patch.object(fetcher_module, "Session")
+    def test_device_drilldown_without_permission_is_skipped(
+        self, mock_session_class, mock_auth_client
+    ):
+        fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
+        response = MagicMock()
+        response.status_code = 403
+        session.post.return_value = response
+        alert = self._custom_detection_alert()
+
+        fetcher.drill_down([alert])
+
+        session.post.assert_called_once()
+        self.assertEqual(alert.drilldown_process_names, [])
+        self.assertFalse(_matches(alert))
+
+    @patch.object(fetcher_module, "MSGraphAuthClient")
+    @patch.object(fetcher_module, "Session")
+    def test_device_drilldown_server_error_raises_instead_of_a_verdict(
+        self, mock_session_class, mock_auth_client
+    ):
+        fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
+        response = MagicMock()
+        response.status_code = 503
+        response.raise_for_status.side_effect = fetcher_module.RequestException(
+            "503 Server Error"
+        )
+        session.post.return_value = response
+
+        with self.assertRaises(fetcher_module.DrilldownError):
+            fetcher.drill_down([self._custom_detection_alert()])

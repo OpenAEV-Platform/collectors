@@ -32,6 +32,10 @@ IMPLANT_NAME_MARKER = "oaev-implant-"
 # creation of the process looked up, and number of lookups per fetch.
 DRILLDOWN_HALF_WINDOW = timedelta(minutes=2)
 MAX_DRILLDOWNS_PER_FETCH = 50
+# Bounds of the drill-down by device and time (collectors#737): longest activity
+# window read before the margin, and rows kept per lookup.
+MAX_DEVICE_DRILLDOWN_WINDOW = timedelta(hours=6)
+MAX_DEVICE_DRILLDOWN_ROWS = 50
 DEVICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,128}$")
 
 
@@ -233,12 +237,60 @@ class DefenderDataFetcher:
         """
         if not alert.process_evidences():
             return False
+        return not DefenderDataFetcher._names_an_implant(alert)
+
+    @staticmethod
+    def _names_an_implant(alert: Alert) -> bool:
         names = (
             alert.to_oaev_data()
             .model_dump()
             .get(SignatureTypes.SIG_TYPE_PARENT_PROCESS_NAME.value, [])
         )
-        return not any(IMPLANT_NAME_MARKER in str(name).lower() for name in names)
+        return any(IMPLANT_NAME_MARKER in str(name).lower() for name in names)
+
+    @classmethod
+    def needs_device_drilldown(cls, alert: Alert) -> bool:
+        """Whether the alert carries device evidence only (collectors#737).
+
+        A custom detection rule maps device, user or mailbox entities only, so
+        its alerts hold no process evidence: the processes of the device in the
+        alert's activity window are read through advanced hunting instead.
+        """
+        if alert.process_evidences() or not alert.device_ids():
+            return False
+        return not cls._names_an_implant(alert)
+
+    @staticmethod
+    def build_device_hunting_query(alert: Alert, device_id: str) -> str | None:
+        """KQL reading the implant processes of one device in the alert's window.
+
+        Only rows naming an OpenAEV implant are returned, so the host and the
+        time alone never attribute the alert. Returns None for an unexpected
+        device id.
+        """
+        if not DEVICE_ID_PATTERN.match(device_id):
+            return None
+        last = alert.last_activity_date_time
+        first = alert.first_activity_date_time or last
+        if first > last:
+            first, last = last, first
+        if last - first > MAX_DEVICE_DRILLDOWN_WINDOW:
+            first = last - MAX_DEVICE_DRILLDOWN_WINDOW
+        start = first - DRILLDOWN_HALF_WINDOW
+        end = last + DRILLDOWN_HALF_WINDOW
+        return (
+            "DeviceProcessEvents"
+            f" | where Timestamp between (datetime({start.isoformat()})"
+            f" .. datetime({end.isoformat()}))"
+            f' | where DeviceId == "{device_id}"'
+            f' | where FileName startswith "{IMPLANT_NAME_MARKER}"'
+            f' or InitiatingProcessFileName startswith "{IMPLANT_NAME_MARKER}"'
+            " or InitiatingProcessParentFileName startswith"
+            f' "{IMPLANT_NAME_MARKER}"'
+            " | distinct FileName, InitiatingProcessFileName,"
+            " InitiatingProcessParentFileName"
+            f" | take {MAX_DEVICE_DRILLDOWN_ROWS}"
+        )
 
     @staticmethod
     def build_hunting_query(process: processEvidence) -> str | None:
@@ -271,40 +323,65 @@ class DefenderDataFetcher:
         """Add to each alert with only child-tool evidence its ancestors' names.
 
         Runs /security/runHuntingQuery on DeviceProcessEvents for the root of
-        each process chain of the alert. A missing permission (HTTP 403) turns
+        each process chain of the alert, or, for an alert with device evidence
+        only (custom detections, collectors#737), for the implant processes of
+        its device in its activity window. Identical queries run once per fetch
+        and count once against the lookup cap. A missing permission (HTTP 403) turns
         the drill-down off for this fetch and keeps today's matching; any other
         failure raises DrilldownError, so the batch is postponed and never
         scored "Not Detected" (collectors#723).
         """
-        lookups = 0
+        cache: dict[str, list[dict[str, Any]]] = {}
         for alert in alerts:
             if not self._drilldown_available:
                 return
-            if not self.needs_drilldown(alert):
+            if self.needs_drilldown(alert):
+                queries = [
+                    self.build_hunting_query(root) for root in alert.chain_roots()
+                ]
+                columns: tuple[str, ...] = (
+                    "InitiatingProcessFileName",
+                    "InitiatingProcessParentFileName",
+                )
+                implants_only = False
+            elif self.needs_device_drilldown(alert):
+                # custom-detection alerts: device evidence only (collectors#737)
+                queries = [
+                    self.build_device_hunting_query(alert, device_id)
+                    for device_id in alert.device_ids()
+                ]
+                columns = (
+                    "FileName",
+                    "InitiatingProcessFileName",
+                    "InitiatingProcessParentFileName",
+                )
+                implants_only = True
+            else:
                 continue
             names: set[str] = set()
-            for root in alert.chain_roots():
-                query = self.build_hunting_query(root)
+            for query in queries:
                 if query is None:
                     continue
-                if lookups >= MAX_DRILLDOWNS_PER_FETCH:
-                    logger.info(
-                        f"{LOG_PREFIX} Drill-down cap of {MAX_DRILLDOWNS_PER_FETCH} "
-                        "lookups reached for this fetch"
-                    )
-                    return
-                lookups += 1
-                rows = self._run_hunting_query(query)
+                rows = cache.get(query)
                 if rows is None:
-                    return
+                    if len(cache) >= MAX_DRILLDOWNS_PER_FETCH:
+                        logger.info(
+                            f"{LOG_PREFIX} Drill-down cap of "
+                            f"{MAX_DRILLDOWNS_PER_FETCH} lookups reached for this fetch"
+                        )
+                        return
+                    rows = self._run_hunting_query(query)
+                    if rows is None:
+                        return
+                    cache[query] = rows
                 for row in rows:
-                    for column in (
-                        "InitiatingProcessFileName",
-                        "InitiatingProcessParentFileName",
-                    ):
+                    for column in columns:
                         value = row.get(column)
-                        if isinstance(value, str) and value:
-                            names.add(value)
+                        if not isinstance(value, str) or not value:
+                            continue
+                        if implants_only and IMPLANT_NAME_MARKER not in value.lower():
+                            continue
+                        names.add(value)
             if names:
                 alert.drilldown_process_names = sorted(names)
                 logger.info(
