@@ -5,7 +5,7 @@ from typing import Any, Literal
 from pydantic import AnyHttpUrl, BaseModel, Field, model_validator
 from pyoaev.signatures.types import SignatureTypes
 from src.collector.models.data import OAEVData, TraceData
-from src.source.models.evidences import Evidence, processEvidence
+from src.source.models.evidences import Evidence, deviceEvidence, processEvidence
 
 # bound of the walk up a process tree, against a malformed or cyclic evidence list
 MAX_PROCESS_CHAIN_DEPTH = 32
@@ -26,6 +26,11 @@ class Alert(BaseModel):
         ...,
         alias="alertWebUrl",
         description="URL for the Microsoft 365 Defender portal alert page.",
+    )
+    first_activity_date_time: datetime | None = Field(
+        None,
+        alias="firstActivityDateTime",
+        description="The earliest activity associated with the alert.",
     )
     last_activity_date_time: datetime = Field(
         ...,
@@ -72,6 +77,18 @@ class Alert(BaseModel):
     def process_evidences(self) -> list[processEvidence]:
         """The process evidences of the alert."""
         return [el for el in self.evidence if isinstance(el, processEvidence)]
+
+    def device_ids(self) -> list[str]:
+        """Distinct Defender device ids of the alert's device evidences, in order."""
+        ids: list[str] = []
+        for el in self.evidence:
+            if (
+                isinstance(el, deviceEvidence)
+                and el.mde_device_id
+                and el.mde_device_id not in ids
+            ):
+                ids.append(el.mde_device_id)
+        return ids
 
     def chained_process_names(self) -> set[str]:
         """Names of every ancestor reachable from a process evidence of the alert.

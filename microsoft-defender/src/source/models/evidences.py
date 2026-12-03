@@ -104,6 +104,8 @@ class deviceEvidence(BaseEvidence):
     )
     device_dns_name: str | None = Field(None, alias="deviceDnsName")
     host_name: str | None = Field(None, alias="hostName")
+    # device the drill-down by device and time reads (collectors#737)
+    mde_device_id: str | None = Field(None, alias="mdeDeviceId")
     last_ip_address: IPvAnyAddress | None = Field(None, alias="lastIpAddress")
     last_external_ip_address: IPvAnyAddress | None = Field(
         None, alias="lastExternalIpAddress"

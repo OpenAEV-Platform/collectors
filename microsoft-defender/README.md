@@ -198,7 +198,7 @@ Expectations that remain unmatched after the 45-minute window are marked as fail
   - `POST https://login.microsoftonline.com/<tenant_id>/oauth2/v2.0/token` (OAuth2 client-credentials authentication)
   - `GET /security/alerts_v2` (Microsoft Graph Security Alerts v2)
   - `POST /security/runHuntingQuery` (advanced hunting drill-down, only for alerts whose process evidences name a child
-    tool and no implant)
+    tool and no implant, or alerts with device evidence only such as custom detections)
 - Reference: [Microsoft Graph permissions reference](https://learn.microsoft.com/en-us/graph/permissions-reference) and
   [alerts v2](https://learn.microsoft.com/en-us/graph/api/resources/security-alert).
 
@@ -219,5 +219,10 @@ graph query, and the matching decisions. A common cause of "nothing detected" is
   (same device and process id, a 4-minute window around the process creation, at most 50 queries per fetch). A failed
   drill-down postpones the expectations to the next cycle, never a "Not Detected" verdict. Hostname and IP addresses
   alone never match.
+- An alert with device evidence only (a custom detection rule maps device, user or mailbox entities, never a process)
+  is drilled down by device and time: one advanced hunting query on `DeviceProcessEvents` for its `mdeDeviceId`, in its
+  `firstActivityDateTime` .. `lastActivityDateTime` window widened by 2 minutes on each side (at most 6 hours), keeping
+  at most 50 rows that name an OpenAEV implant. The implant name of the expected inject must be in those rows: the host
+  and the time alone never match. Identical queries run once per fetch and share the 50-query cap.
 - The required Microsoft permissions and endpoints reflect the current implementation. Microsoft may change its API over
   time, so always confirm against the official documentation before deploying.
