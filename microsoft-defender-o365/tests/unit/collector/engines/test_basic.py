@@ -328,13 +328,16 @@ class TestBasicCollectorEngine(unittest.TestCase):
         source.data_fetcher_model = data_fetcher_model
         source_handler = MagicMock(spec=SourceHandler)
         source_handler.config = MagicMock()
-        data_element = MagicMock()
+        data_element_one = MagicMock()
+        data_element_two = MagicMock()
         source_handler.get_source_data.return_value = [
-            data_element,
+            data_element_one,
+            data_element_two,
         ]
         source_handler.match_expectation_and_sourcedata.side_effect = [
             [True, True],
             [False, False],
+            [True, True],
             Exception("Nope"),
         ]
         oaev_api = MagicMock(spec_set=module.OpenAEV)
@@ -379,8 +382,16 @@ class TestBasicCollectorEngine(unittest.TestCase):
             source.signatures, expectation3
         )
 
-        self.assertEqual(source_handler.serialize_as_oaevdata._mock_call_count, 3)
-        source_handler.serialize_as_oaevdata.assert_called_with(data_element)
+        self.assertEqual(source_handler.serialize_as_oaevdata._mock_call_count, 4)
+        self.assertEqual(
+            source_handler.serialize_as_oaevdata.call_args_list,
+            [
+                ((data_element_one,),),
+                ((data_element_one,),),
+                ((data_element_two,),),
+                ((data_element_one,),),
+            ],
+        )
 
         source_handler.get_alert_data_from_oaev_data.assert_any_call(
             source.signatures,
@@ -392,21 +403,34 @@ class TestBasicCollectorEngine(unittest.TestCase):
             source_handler.get_alert_data_from_oaev_data.return_value,
             collector_engine.oaev_detection_helper,
         )
-        source_handler.serialize_as_tracedata.assert_called_with(data_element)
+        self.assertEqual(source_handler.serialize_as_tracedata._mock_call_count, 4)
+        self.assertEqual(
+            source_handler.serialize_as_tracedata.call_args_list,
+            [
+                ((data_element_one,),),
+                ((data_element_one,),),
+                ((data_element_two,),),
+                ((data_element_one,),),
+            ],
+        )
 
         self.assertEqual(
-            source_handler.match_expectation_and_sourcedata._mock_call_count, 3
+            source_handler.match_expectation_and_sourcedata._mock_call_count, 4
         )
         source_handler.match_expectation_and_sourcedata.assert_any_call(
-            expectation1, data_element
+            expectation1, data_element_one
         )
         source_handler.match_expectation_and_sourcedata.assert_any_call(
-            expectation2, data_element
+            expectation2, data_element_one
+        )
+        source_handler.match_expectation_and_sourcedata.assert_any_call(
+            expectation2, data_element_two
         )
         source_handler.match_expectation_and_sourcedata.assert_called_with(
-            expectation3, data_element
+            expectation3, data_element_one
         )
 
+        self.assertEqual(m_expectation_result._mock_call_count, 2)
         m_expectation_result.assert_any_call(
             expectation_id=str(expectation1.inject_expectation_id),
             is_valid=True,
@@ -415,12 +439,13 @@ class TestBasicCollectorEngine(unittest.TestCase):
                 source_handler.serialize_as_tracedata.return_value.model_dump.return_value
             ],
         )
-        m_expectation_result.assert_any_call(
+        m_expectation_result.assert_called_with(
             expectation_id=str(expectation2.inject_expectation_id),
-            is_valid=False,
+            is_valid=True,
             expectation=expectation2,
             matched_alerts=[
-                source_handler.serialize_as_tracedata.return_value.model_dump.return_value
+                source_handler.serialize_as_tracedata.return_value.model_dump.return_value,
+                source_handler.serialize_as_tracedata.return_value.model_dump.return_value,
             ],
         )
         m_expectation_processing_error.assert_called_with("Processing error: Nope")

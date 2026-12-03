@@ -382,15 +382,21 @@ class TestBasicCollectorEngine(unittest.TestCase):
         source.data_fetcher_model = data_fetcher_model
         source_handler = MagicMock(spec=SourceHandler)
         source_handler.config = MagicMock()
-        data_element = MagicMock()
+        data_element_one = MagicMock()
+        data_element_two = MagicMock()
         source_handler.get_source_data.return_value = [
-            data_element,
+            data_element_one,
+            data_element_two,
         ]
         source_handler.match_expectation_and_sourcedata.side_effect = [
-            [True, True],
-            [False, False],
-            [False, False],
-            Exception("Nope"),
+            [True, True],  # expectation 1 match with data 1
+            [False, False],  # expectation 2 no match with data 1
+            [True, True],  # expectation 2 match with data 2
+            [False, False],  # expectation 3 no match with data 1
+            [False, False],  # expectation 3 no match with data 2
+            [False, False],  # expectation 4 no match with data 1
+            [False, False],  # expectation 4 no match with data 2
+            Exception("Nope"),  # expectation 5
         ]
         oaev_api = MagicMock(spec_set=module.OpenAEV)
 
@@ -398,11 +404,12 @@ class TestBasicCollectorEngine(unittest.TestCase):
         expectation2 = MagicMock()
         expectation3 = MagicMock()
         expectation4 = MagicMock()
-        batch = [expectation1, expectation2, expectation3, expectation4]
+        expectation5 = MagicMock()
+        batch = [expectation1, expectation2, expectation3, expectation4, expectation5]
         m_detect_correct_date.return_value = True
         # expectation2: window over, expectation3: inside window,
         # expectation4: raises, window checked for the error log only
-        m_time_window_over.side_effect = [True, False, False]
+        m_time_window_over.side_effect = [True, False, False, False]
         result1 = MagicMock()
         result2 = MagicMock()
         m_expectation_result.side_effect = [result1, result2]
@@ -427,7 +434,7 @@ class TestBasicCollectorEngine(unittest.TestCase):
         )
 
         self.assertEqual(
-            source_handler.get_expectation_signature_groups._mock_call_count, 4
+            source_handler.get_expectation_signature_groups._mock_call_count, 5
         )
         source_handler.get_expectation_signature_groups.assert_any_call(
             source.signatures, expectation1
@@ -438,12 +445,27 @@ class TestBasicCollectorEngine(unittest.TestCase):
         source_handler.get_expectation_signature_groups.assert_any_call(
             source.signatures, expectation3
         )
-        source_handler.get_expectation_signature_groups.assert_called_with(
+        source_handler.get_expectation_signature_groups.assert_any_call(
             source.signatures, expectation4
         )
+        source_handler.get_expectation_signature_groups.assert_called_with(
+            source.signatures, expectation5
+        )
 
-        self.assertEqual(source_handler.serialize_as_oaevdata._mock_call_count, 4)
-        source_handler.serialize_as_oaevdata.assert_called_with(data_element)
+        self.assertEqual(source_handler.serialize_as_oaevdata._mock_call_count, 8)
+        self.assertEqual(
+            source_handler.serialize_as_oaevdata.call_args_list,
+            [
+                ((data_element_one,),),
+                ((data_element_one,),),
+                ((data_element_two,),),
+                ((data_element_one,),),
+                ((data_element_two,),),
+                ((data_element_one,),),
+                ((data_element_two,),),
+                ((data_element_one,),),
+            ],
+        )
 
         source_handler.get_alert_data_from_oaev_data.assert_called_with(
             source.signatures,
@@ -455,34 +477,60 @@ class TestBasicCollectorEngine(unittest.TestCase):
             source_handler.get_alert_data_from_oaev_data.return_value,
             collector_engine.oaev_detection_helper,
         )
-        source_handler.serialize_as_tracedata.assert_called_with(data_element)
+        self.assertEqual(source_handler.serialize_as_tracedata._mock_call_count, 8)
+        self.assertEqual(
+            source_handler.serialize_as_tracedata.call_args_list,
+            [
+                ((data_element_one,),),
+                ((data_element_one,),),
+                ((data_element_two,),),
+                ((data_element_one,),),
+                ((data_element_two,),),
+                ((data_element_one,),),
+                ((data_element_two,),),
+                ((data_element_one,),),
+            ],
+        )
 
         self.assertEqual(
-            source_handler.match_expectation_and_sourcedata._mock_call_count, 4
+            source_handler.match_expectation_and_sourcedata._mock_call_count, 8
         )
         source_handler.match_expectation_and_sourcedata.assert_any_call(
-            expectation1, data_element
+            expectation1, data_element_one
         )
         source_handler.match_expectation_and_sourcedata.assert_any_call(
-            expectation2, data_element
+            expectation2, data_element_one
         )
         source_handler.match_expectation_and_sourcedata.assert_any_call(
-            expectation3, data_element
+            expectation2, data_element_two
+        )
+        source_handler.match_expectation_and_sourcedata.assert_any_call(
+            expectation3, data_element_one
+        )
+        source_handler.match_expectation_and_sourcedata.assert_any_call(
+            expectation3, data_element_two
+        )
+        source_handler.match_expectation_and_sourcedata.assert_any_call(
+            expectation4, data_element_one
+        )
+        source_handler.match_expectation_and_sourcedata.assert_any_call(
+            expectation4, data_element_two
         )
         source_handler.match_expectation_and_sourcedata.assert_called_with(
-            expectation4, data_element
+            expectation5, data_element_one
         )
 
-        m_time_window_over.assert_any_call(
-            expectation2, collector_engine.config.retry_window
-        )
         m_time_window_over.assert_any_call(
             expectation3, collector_engine.config.retry_window
         )
-        m_time_window_over.assert_called_with(
+        m_time_window_over.assert_any_call(
             expectation4, collector_engine.config.retry_window
         )
+        m_time_window_over.assert_called_with(
+            expectation5, collector_engine.config.retry_window
+        )
 
+        self.assertEqual(m_expectation_result._mock_call_count, 3)
         m_expectation_result.assert_any_call(
             expectation_id=str(expectation1.inject_expectation_id),
             is_valid=True,
@@ -493,10 +541,20 @@ class TestBasicCollectorEngine(unittest.TestCase):
         )
         m_expectation_result.assert_any_call(
             expectation_id=str(expectation2.inject_expectation_id),
-            is_valid=False,
+            is_valid=True,
             expectation=expectation2,
             matched_alerts=[
-                source_handler.serialize_as_tracedata.return_value.model_dump.return_value
+                source_handler.serialize_as_tracedata.return_value.model_dump.return_value,
+                source_handler.serialize_as_tracedata.return_value.model_dump.return_value,
+            ],
+        )
+        m_expectation_result.assert_called_with(
+            expectation_id=str(expectation3.inject_expectation_id),
+            is_valid=False,
+            expectation=expectation3,
+            matched_alerts=[
+                source_handler.serialize_as_tracedata.return_value.model_dump.return_value,
+                source_handler.serialize_as_tracedata.return_value.model_dump.return_value,
             ],
         )
         m_expectation_processing_error.assert_called_with("Processing error: Nope")
