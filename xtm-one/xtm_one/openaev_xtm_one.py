@@ -104,7 +104,9 @@ TOOL_SPAN_PREFIX = "tool:"
 # dedicated forward tool, so forwarding means one of these.
 FORWARD_EMAIL_ALIAS = "forward_email"
 FORWARD_EMAIL_TOOLS = (
-    # Generic (provider-agnostic) tool names some XTM One agents expose
+    # Generic (provider-agnostic) tool names some agents expose, including a tool
+    # literally named "forward_email".
+    "forward_email",
     "send_email",
     "reply_email",
     "send_draft_email",
@@ -431,7 +433,7 @@ class OpenAEVXtmOne(CollectorDaemon):
             if raw:
                 try:
                     created.append(_parse_iso(raw))
-                except ValueError, TypeError:
+                except (ValueError, TypeError):
                     continue
         if created:
             start = min(created) - _EVENT_WINDOW_BUFFER
@@ -446,7 +448,7 @@ class OpenAEVXtmOne(CollectorDaemon):
             return False
         try:
             deadline = _parse_iso(raw_created) + timedelta(seconds=int(expiration))
-        except ValueError, TypeError:
+        except (ValueError, TypeError):
             return False
         return deadline < now
 
@@ -784,14 +786,14 @@ class OpenAEVXtmOne(CollectorDaemon):
             return True
         try:
             return _parse_iso(raw) >= lower_bound
-        except ValueError, TypeError:
+        except (ValueError, TypeError):
             return True
 
     def _expectation_lower_bound(self, expectation: dict) -> datetime:
         raw = expectation.get("inject_expectation_created_at")
         try:
             return _parse_iso(raw) - _EVENT_WINDOW_BUFFER
-        except ValueError, TypeError:
+        except (ValueError, TypeError):
             return datetime.now(timezone.utc) - _EVENT_LOOKBACK_FALLBACK
 
     def _find_inject_trace(
