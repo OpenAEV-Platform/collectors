@@ -1,319 +1,223 @@
-# Contributing to Template Collector
+# Contributing to the template collector
 
-This document provides guidance for contributing to the Template collector for OpenAEV. This collector is now feature-complete with Template-specific implementation.
+The template is the starting point for new OpenAEV collectors. It is not deployed
+anywhere: its image is built and tested by CI but never published.
 
-## Current Implementation Status
+This guide is for working on the template itself: its generic collector code, its
+placeholder source, its tests and its documentation.
 
-**COMPLETED**: The Template collector is fully implemented with the following components:
+- To **create a new collector** from the template, follow
+  [Creating a new collector](../CONTRIBUTING.md#creating-a-new-collector) in the
+  repository's contributing guide.
+- For **titles, labels and signed commits**, follow the
+  [repository conventions](../CONTRIBUTING.md#commit-pull-request--issue-conventions).
 
-### Core Components
--  **Collector Core** ([`src/collector/collector.py`](src/collector/collector.py)) - Main daemon with Template service integration
--  **Expectation Handler** ([`src/collector/expectation_handler.py`](src/collector/expectation_handler.py)) - Generic handler using service provider pattern
--  **Expectation Manager** ([`src/collector/expectation_manager.py`](src/collector/expectation_manager.py)) - Batch processing and API interactions
--  **Configuration System** ([`src/models/configs/`](src/models/configs/)) - Hierarchical configuration with Template settings
--  **Service Providers** - Complete Template-specific implementation
+## Setup
 
-### Template Implementation
--  **Data Fetcher** ([`src/services/fetcher_data.py`](src/services/fetcher_data.py)) - Prevention data correlation
--  **Expectation Service** ([`src/services/expectation_service.py`](src/services/expectation_service.py)) - Business logic implementation
--  **Trace Service** ([`src/services/trace_service.py`](src/services/trace_service.py)) - Trace creation
--  **Data Converter** ([`src/services/converter.py`](src/services/converter.py)) - Template to OAEV format conversion
+You need Python 3.14+ and Poetry 2.3.2+.
 
-### Supported Features
--  **Signature Support**: `start_date`, `end_date`
--  **Retry Mechanism**: Configurable retries with ingestion delay handling
--  **Trace Generation**: Links back to external tool available
--  **Error Handling**: Comprehensive exception handling and logging
--  **Configuration Management**: YAML, environment variables, defaults
-
-## Installation and Setup
-
-### Poetry Dependency Groups
-
-- `--with dev`: Development tools (ruff, mypy, black, etc.)
-- `--with test`: Testing tools (pytest, coverage, etc.)
-
-### Poetry Extras
-
-- `--extra prod`: Get pyoaev from PyPI (production releases)
-- `--extra current`: Get pyoaev from Git release/current branch
-- `--extra local`: Get pyoaev locally from `../../client-python`
-
-### Development Installation
-
-```bash
-# Development setup with current pyoaev version
-poetry install -E current --with dev,test
-
-# Production setup
-poetry install -E prod
-
-# Local development with local pyoaev
-poetry install -E local --with dev,test
+```shell
+cd template
+poetry install --with dev,test
 ```
 
-### Running the Collector
+The template has two dependency groups and no extras:
 
-```bash
-# Direct execution
-TemplateCollector
+| Group  | Contents                                                     |
+|--------|--------------------------------------------------------------|
+| `dev`  | black, isort, flake8, mypy, ruff, pre-commit, pip-audit      |
+| `test` | pytest, polyfactory                                          |
 
-# Using Python module execution
-python -m src
+`pyoaev` is pinned to a released version in `pyproject.toml`.
 
-# Using Poetry to run
-poetry run python -m src
+`poetry install` writes a `poetry.lock` file. The repository's `.gitignore` excludes
+it, so do not commit it. The Docker build does not use it either: it resolves the
+dependencies from `pyproject.toml`.
+
+### Developing against a local client-python
+
+To use a local checkout of [client-python](https://github.com/OpenAEV-Platform/client-python)
+(`pyoaev`), clone it next to the collectors repository:
+
+```
+parent-directory/
+├── client-python/
+└── collectors/
+    └── template/
 ```
 
-## Development Workflow
+Then, from `template/`, replace the released package with the checkout:
 
-### Setting Up Development Environment
+```shell
+poetry run pip install -e ../../client-python --force-reinstall
+```
 
-1. **Clone and Install**:
-   ```bash
-   git clone <collector-repo>
-   cd template
-   poetry install -E current --with dev,test
+- pip then warns that the template requires the pinned `pyoaev` version. That is
+  expected.
+- Changes in `client-python` are used immediately, without reinstalling.
+- `poetry install` puts the pinned release back. Run the `pip install -e` command
+  again after each `poetry install`.
+
+## Running the template
+
+1. Configure it. The collector reads its settings from **one** of these sources: the
+   first one it finds is used, and the others are ignored.
+   1. `src/.env`
+   2. `src/config.yml`
+   3. Environment variables
+
+   For example, copy `config.yml.sample` to `src/config.yml` and fill in the OpenAEV
+   URL, an admin token and a collector ID (a UUIDv4).
+2. Run it:
+   ```shell
+   poetry run python -m src
+   # or
+   poetry run TemplateCollector
    ```
 
-2. **Configure for Development**:
-   ```bash
-   # Copy sample config
-   cp src/config.yml.sample src/config.yml
+> [!WARNING]
+> The placeholder source returns random data and marks expectations as detected or
+> prevented at random. The collector still writes these results to the pending
+> expectations of the platform it connects to. Run it against a test platform only.
 
-   # Edit with your Template details
-   vim src/config.yml
-   ```
+## Code organization
 
-3. **Run Development Tools**:
-   ```bash
-   # Format code
-   poetry run black src/
-
-   # Lint code
-   poetry run ruff check src/
-
-   # Type checking
-   poetry run mypy src/
-
-   # Run tests
-   poetry run pytest
-   ```
-
-### Code Organization
-
-The codebase follows a clean architecture with clear separation of concerns:
+The template separates a **generic collector**, meant to be reused as is, from a
+**source**, which a new collector replaces with the code for its own tool.
 
 ```
 src/
-├── collector/          # Generic collector framework
-│   ├── collector.py    # Main collector daemon
-│   ├── expectation_handler.py
-│   ├── expectation_manager.py
-│   ├── trace_manager.py
-│   └── models.py       # Pydantic data models
-├── services/           # Template-specific implementation
-│   ├── expectation_service.py  # Business logic
-│   ├── trace_service.py        # Trace creation
-│   ├── converter.py    # Data conversion
-│   ├── fetcher_*.py    # Data fetchers
-│   └── model_*.py      # Data models
-└── models/             # Configuration management
-    └── configs/        # Hierarchical config system
+├── __main__.py                 # Entry point: imports main() from template_collector.py
+├── template_collector.py       # Builds the Source and starts a BaseCollector
+├── source/                     # Placeholder source, replaced by each new collector
+│   ├── template_data_fetcher.py    # Data fetcher (DataFetcherProtocol)
+│   ├── template_source_data.py     # Source data (SourceDataProtocol)
+│   └── template_signatures.py      # SUPPORTED_SIGNATURES
+├── collector/                  # Generic collector, shared by every collector built from the template
+│   ├── collector.py            # BaseCollector (a pyoaev CollectorDaemon)
+│   ├── engines/basic.py        # BasicCollectorEngine: fetches, matches and uploads
+│   ├── internals/              # ResilientUploader, and the expectation and trace uploaders
+│   ├── models/                 # Source, SourceHandler, OAEVData, TraceData, exceptions
+│   ├── protocols/              # Protocols for the data fetcher, source data, source handler and engine
+│   └── types/                  # Type aliases (SourceConfig, ExpectationsList, ...)
+├── models/settings/            # Settings (pydantic-settings)
+│   ├── config_loader.py        # ConfigLoader: reads src/.env, src/config.yml or the environment
+│   ├── collector_configs.py    # openaev.* and collector.* settings
+│   └── source_configs.py       # source.* settings, passed to the data fetcher
+└── img/template-logo.png       # Collector icon
 ```
 
-## Testing
+How the pieces fit:
 
-### Test Structure
+1. `template_collector.py` builds a `Source` from the data fetcher, the source data
+   model and the supported signatures. It passes that `Source` to `BaseCollector`.
+2. `BaseCollector` loads the settings, registers the collector with OpenAEV and
+   creates the engine. The default engine is `BasicCollectorEngine`, and the default
+   `SourceHandler` connects the engine to the source.
+3. On each cycle, the engine:
+   1. fetches the pending expectations;
+   2. calls the data fetcher;
+   3. matches each item against each expectation's signatures with pyoaev's detection
+      helper;
+   4. uploads the results, then the traces.
+4. Uploads go through `ResilientUploader`. It sends one bulk request and, if that
+   fails, falls back to one request per item.
 
-```bash
-# Run all tests
+`BaseCollector` also accepts `source_handler_model` and `engine_model`, for collectors
+that need a custom source handler or engine. Both must follow the protocols in
+`src/collector/protocols/`.
+
+The tests mirror this layout:
+- `tests/collector/` covers the generic collector.
+- `tests/test_template_collector.py` covers the entry point.
+
+## Tests and checks
+
+From `template/`:
+
+```shell
 poetry run pytest
-
-# Run specific test files
-poetry run pytest tests/test_expectation_service.py
-
-# Run with verbose output
-poetry run pytest -v
 ```
 
-### Test Categories
+CI runs the same tests with coverage through the repository's test script. To run it
+exactly as CI does, from the repository root:
 
-- **Unit Tests**: Test individual components in isolation
-- **Integration Tests**: Test external tool interactions
-- **Configuration Tests**: Validate config loading and validation
-- **Service Provider Tests**: Test expectation handling logic
-
-## Code Quality Standards
-
-### Formatting and Linting
-
-- **Black**: Code formatting (line length: 88)
-- **Ruff**: Fast Python linter
-- **MyPy**: Static type checking
-- **Pre-commit**: Automated checks before commits
-
-### Code Style Guidelines
-
-- Use type hints throughout
-- Follow Python PEP 8 conventions
-- Write descriptive docstrings for public methods
-- Implement comprehensive error handling
-- Add meaningful logging with appropriate levels
-- Use Pydantic models for data validation
-
-### Error Handling Patterns
-
-```python
-# Use custom exceptions from src/collector/exception.py
-from src.collector.exception import CollectorProcessingError
-
-try:
-    result = process_expectation(expectation)
-except TemplateServiceError as e:
-    logger.error(f"Template error: {e}")
-    raise CollectorProcessingError(f"Processing failed: {e}") from e
+```shell
+./run_test.sh template
 ```
 
-### Logging Best Practices
+CI also checks the formatting of the whole repository. Run these checks **from the
+repository root**: isort sorts the template's imports differently when it runs from
+inside `template/`.
 
-```python
-# Use consistent log prefixes
-LOG_PREFIX = "[ComponentName]"
-
-# Include context in error logs
-logger.error(
-    f"{LOG_PREFIX} Error processing expectation: {e} "
-    f"(Context: expectation_id={expectation_id}, retry_count={retries})"
-)
+```shell
+isort --profile black --check template
+black --check template
+flake8 --ignore=E,W template
 ```
 
-## Contributing Guidelines
+To fix the formatting, run `isort --profile black template` and `black template`.
+The tools are installed in the template's environment, under `template/.venv/bin/`.
 
-### Making Changes
+`mypy` and `ruff` are configured in `pyproject.toml`, but CI does not run them, and
+they currently report errors on the template. Don't add new ones in the code you
+change.
 
-1. **Create Feature Branch**:
-   ```bash
-   git checkout -b feature/your-feature-name
-   ```
+## Building the Docker image
 
-2. **Make Changes**:
-   - Follow existing code patterns
-   - Add/update tests
-   - Update documentation
-   - Ensure type hints are complete
+The template image is not published, so build it locally:
 
-3. **Test Changes**:
-   ```bash
-   poetry run pytest
-   poetry run mypy src/
-   poetry run ruff check src/
-   ```
+```shell
+docker build -t collector-template:dev .
+docker run --rm --env-file .env collector-template:dev
+```
 
-4. **Commit and Push**:
-   ```bash
-   git add .
-   git commit -m "feat: description of your changes"
-   git push origin feature/your-feature-name
-   ```
+Create the `.env` file from `.env.sample`. `docker-compose.yml` references the
+`openaev/collector-template:rolling` image, which does not exist, so use
+`docker run` with the local image instead.
 
-### Pull Request Guidelines
+### Using a specific client-python version
 
-- Provide clear description of changes
-- Update documentation as needed
-- Ensure all CI checks pass
-- Request review from maintainers
+The `PYOAEV_GIT_REF_OVERRIDE` build argument installs `pyoaev` from the
+client-python Git repository instead of the version pinned in `pyproject.toml`. It
+accepts a branch, a tag or a commit. Use it to try a client-python fix that is not
+released yet, or to check the template against another release:
 
-### Extending the Collector
+```shell
+docker build -t collector-template:dev --build-arg PYOAEV_GIT_REF_OVERRIDE=3.261126.1 .
+```
 
-#### Adding New Signature Types
+This only changes that image. The pinned version in `pyproject.toml` stays as it is.
 
-1. Update `SUPPORTED_SIGNATURES` in [`src/services/expectation_service.py`](src/services/expectation_service.py)
-2. Update fetching processes in [`src/services/fetcher_data.py`](src/services/fetcher_data.py)
-3. Update data conversion logic in [`src/services/converter.py`](src/services/converter.py)
-4. Add corresponding tests
+## Changing the template
 
-#### Adding New API Endpoints
+- **Generic collector (`src/collector/`)**
+  - Collectors created from the template copy this code. A change here only reaches
+    collectors created afterwards; existing collectors keep their own copy.
+  - Keep this code independent of any particular tool.
+  - Add tests under `tests/collector/`.
+- **Placeholder source (`src/source/`, `src/template_collector.py`)**
+  - Keep it minimal and runnable: it shows new collectors what to implement.
+- **Settings**
+  - A setting added to `src/models/settings/source_configs.py` is read as
+    `source.<name>` in `config.yml` and as `SOURCE_<NAME>` from the environment.
+  - Add it to `config.yml.sample`, `.env.sample`, the `environment` list of
+    `docker-compose.yml` and the configuration table in `README.md`.
+  - Keep `expectation_batch_size`: the engine uses it.
+- **Documentation**
+  - `README.md` is for people building a collector from the template.
+  - This file is for people changing the template.
+  - Update both when a change affects them.
 
-1. Create fetcher class following pattern of existing fetchers
-2. Update client API to use new fetcher
-3. Add data models in `src/services/model_*.py`
-4. Update service provider logic
+## Submitting a change
 
-#### Configuration Changes
+Create a branch named after the change type and the issue:
 
-1. Add fields to appropriate config models in `src/models/configs/`
-2. Update config loader and validation
-3. Update sample configuration files
-4. Document new configuration options
+```shell
+git switch -c fix/1234-short-description
+```
 
-## Template Adaptation
-
-This collector is built on a reusable foundation that can be adapted for other security platforms. If you want to create a similar collector for another platform (e.g., CrowdStrike, Microsoft Defender):
-
-### Template-Specific References to Change
-
-#### Configuration Files
-- [ ] `pyproject.toml` - Update project name and script names
-- [ ] [`src/config.yml`](src/config.yml) - Update collector ID
-- [ ] [`src/config.yml.sample`](src/config.yml.sample) - Update sample configuration
-
-#### Code References
-- [ ] [`src/services/utils/config_loader.py`](src/services/utils/config_loader.py) - Rename config classes
-- [ ] [`src/collector/collector.py`](src/collector/collector.py) - Update service imports
-- [ ] [`src/models/configs/collector_configs.py`](src/models/configs/collector_configs.py) - Update defaults
-- [ ] Platform-specific service implementations in `src/services/`
-
-### Reusable Components
-
-The following components are platform-agnostic and can be reused:
-- Generic collector daemon
-- Service provider protocols
-- Configuration management system
-- Expectation processing pipeline
-- Signature registry system
-- Trace management system
-
-## Common Issues and Solutions
-
-### Development Issues
-
-#### Import Errors
-- Ensure Poetry environment is activated
-- Check that all dependencies are installed with correct extras
-
-#### Configuration Loading
-- Verify YAML structure matches Pydantic models
-- Check environment variable naming conventions
-- Validate required fields are present
-
-#### API Integration Testing
-- Use mock objects for unit tests
-- Set up test Template environment for integration tests
-- Handle rate limits in test environments
-
-### Production Issues
-
-#### Performance Optimization
-- Monitor API response times and adjust retry intervals
-- Use batch processing for large expectation sets
-- Optimize query time windows based on data volume
-
-#### Error Recovery
-- Implement circuit breakers for persistent API failures
-- Add health checks for service monitoring
-- Use graceful degradation when possible
-
-## Documentation
-
-### Code Documentation
-- Write clear docstrings for all public interfaces
-- Include type hints and parameter descriptions
-- Provide usage examples for complex functions
-
-### Configuration Documentation
-- Document all configuration options
-- Provide example configurations for different scenarios
-- Include troubleshooting guides for common issues
-
-This collector provides a production-ready Template integration for OpenAEV with comprehensive error handling, configurable retry logic, and detailed trace generation.
+Run the tests and the formatting checks, then open a pull request. Its title follows
+the [repository conventions](../CONTRIBUTING.md#commit-pull-request--issue-conventions),
+for example `fix(template): handle empty source data (#1234)`. Every pull request
+must be linked to an issue, and every commit must be signed.
