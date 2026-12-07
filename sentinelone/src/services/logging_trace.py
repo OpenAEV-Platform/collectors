@@ -43,7 +43,7 @@ def build_logging_trace(
         self_hosted: True on a Deep Visibility (self-hosted) console.
 
     Returns:
-        The trace: event type, machine and event ID, link to the search,
+        The trace: what happened on which machine, link to the event,
         event time in UTC and match type.
 
     Raises:
@@ -56,11 +56,7 @@ def build_logging_trace(
         trace = ExpectationTrace(
             inject_expectation_trace_expectation=expectation_id,
             inject_expectation_trace_source_id=collector_id,
-            inject_expectation_trace_alert_name=(
-                f"SentinelOne event: {event.event_type or 'unknown type'} "
-                f"on {event.endpoint_name or 'unknown machine'} "
-                f"({_event_reference(event)})"
-            ),
+            inject_expectation_trace_alert_name=_trace_name(event),
             inject_expectation_trace_alert_link=_search_link(
                 base_url, query, event, self_hosted
             ),
@@ -80,26 +76,49 @@ def build_logging_trace(
     return trace
 
 
-def _event_reference(event: LoggingEvent) -> str:
-    """Name one event, so that each event of a search gets its own trace.
+def _trace_name(event: LoggingEvent) -> str:
+    """Say in a few words what the event shows, for a person reading the trace.
+
+    Examples: ``Process Creation on meereen: powershell.exe``,
+    ``File Deletion on meereen: report.txt by cmd.exe``,
+    ``Behavioral Indicators on meereen: MaliciousAttackSequence by cmd.exe``,
+    ``IP Connect on meereen: 10.66.30.12 → 5.135.76.6``.
 
     The platform keeps a single trace per expectation, source, name and link.
-    Events without an ID all link to the same search, so without the time in
-    the name, those of the same type on the same machine would collapse into
-    one trace. The ID in the name also lets a reader tell the traces apart.
+    An event with an ID has its own link, so its name can repeat. An event
+    without an ID links to the whole Logging search, so its name ends with
+    the event time to the millisecond, to keep one trace per event.
 
     Args:
         event: The matching event.
 
     Returns:
-        ``event id <id>``, or ``at <time>`` to the millisecond when the event
-        has no ID.
+        The event type and machine, then the IPs of a network event, the
+        process created, or the file or indicator and the process that did
+        the action, when known.
 
     """
-    if event.event_id:
-        return f"event id {event.event_id}"
-    event_time = event.event_time.astimezone(timezone.utc)
-    return f"at {event_time.isoformat(timespec='milliseconds').replace('+00:00', 'Z')}"
+    name = (
+        f"{event.event_type or 'Unknown event'} "
+        f"on {event.endpoint_name or 'unknown machine'}"
+    )
+    if event.src_ip or event.dst_ip:
+        name += f": {event.src_ip or 'unknown IP'} → {event.dst_ip or 'unknown IP'}"
+    elif event.tgt_process_name:
+        name += f": {event.tgt_process_name}"
+    else:
+        # What the action was on (a file) or what was seen (an indicator),
+        # then who did it.
+        details = [
+            event.tgt_file_name or event.indicator_name,
+            f"by {event.src_process_name}" if event.src_process_name else None,
+        ]
+        if any(details):
+            name += ": " + " ".join(detail for detail in details if detail)
+    if not event.event_id:
+        event_time = event.event_time.astimezone(timezone.utc)
+        name += f" at {event_time.isoformat(timespec='milliseconds').replace('+00:00', 'Z')}"
+    return name
 
 
 def _search_link(

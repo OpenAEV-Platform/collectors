@@ -238,9 +238,10 @@ On each run, after the Detection pass, the collector:
 4. Runs the search with the raw-event search that the console supports: Singularity Data Lake (S1QL 2.0) on SaaS
    consoles, Deep Visibility (S1QL 1.0) on self-hosted consoles. Only SentinelOne agent events are searched.
 5. Marks the expectation `Logged` when one event of the window contains the marker or one of the IPs, and adds one
-   trace per matching event: the event type, machine and ID, the event time, the match type (`marker`, `source_ip` or
-   `target_ip`) and a link that opens this event in the Event Search page. The strongest events come first (marker, then source
-   IP, then target IP, then the earliest), and at most `SENTINELONE_LOGGING_MAX_TRACES` traces are sent; when more
+   trace per matching event: what happened on which machine (the process created, the file or indicator and the
+   process that acted, or the source and destination IPs), the event time, the match type (`marker`, `source_ip` or
+   `target_ip`) and a link that opens this event in the Event Search page. The strongest events come first (marker,
+   then source IP, then target IP, then the earliest), and at most `SENTINELONE_LOGGING_MAX_TRACES` traces are sent; when more
    events match, the collector logs how many were left out.
 6. Otherwise searches it again later: the first wait is `COLLECTOR_PERIOD`, then the wait doubles after each search
    without a match, up to `SENTINELONE_LOGGING_MAX_INTERVAL`.
@@ -264,9 +265,10 @@ Good to know:
   host logged something during the window: a machine's own IP is in all of its network traffic, including unrelated
   background activity. The trace match type tells them apart.
 - **Each trace links to its own event.** The link is the Logging search plus `event.id = '<id>'`, on the inject
-  window: the console shows only that event, and the filter still shows the search that found it. An event without
-  an ID links to the Logging search alone, and its name carries the event time to the millisecond, so it still gets
-  its own trace in OpenAEV.
+  window: the console shows only that event, and the filter still shows the search that found it. The trace name says
+  what happened, for example `IP Connect on meereen: 10.66.30.12 → 5.135.76.6`. An event without an ID links to the
+  Logging search alone, and its name ends with the event time to the millisecond, so it still gets its own trace in
+  OpenAEV.
 - **The trace link opens the console's current account or site.** Select the account or site that holds the endpoint
   in the console first, otherwise the search shows no event.
 - **Detection is never blocked.** The Logging pass runs after the Detection pass and starts no new search after one
