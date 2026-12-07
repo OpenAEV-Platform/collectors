@@ -78,8 +78,8 @@ def test_trace_name_without_type_machine_or_id():
     )
 
 
-def test_two_events_of_the_same_type_get_different_names_and_the_same_link():
-    """The platform keeps one trace per name and link: the event ID tells them apart."""
+def test_two_events_of_the_same_type_get_different_names_and_links():
+    """Each event gets its own trace: its ID is in the name and in the link."""
     # Act
     first = _build(_match(event_type="Process Creation", event_id="1"))
     second = _build(_match(event_type="Process Creation", event_id="2"))
@@ -88,13 +88,26 @@ def test_two_events_of_the_same_type_get_different_names_and_the_same_link():
     assert first.inject_expectation_trace_alert_name != (  # noqa: S101
         second.inject_expectation_trace_alert_name
     )
-    assert first.inject_expectation_trace_alert_link == (  # noqa: S101
+    assert first.inject_expectation_trace_alert_link != (  # noqa: S101
         second.inject_expectation_trace_alert_link
     )
 
 
-def test_sdl_link_opens_event_search_on_the_inject_window():
-    """The link carries the Logging filter and the window in milliseconds."""
+def test_sdl_link_adds_the_event_id_to_the_logging_filter():
+    """The link keeps the Logging search and opens only this event."""
+    # Act
+    link = _build(_match(event_id="01J'ABC")).inject_expectation_trace_alert_link
+
+    # Assert
+    params = parse_qs(urlsplit(link).query)
+    assert params["filter"] == [f"{FILTER} event.id = '01J\\'ABC'"]  # noqa: S101
+    assert params["startTime"] == [str(int(START.timestamp() * 1000))]  # noqa: S101
+    assert params["endTime"] == [str(int(END.timestamp() * 1000))]  # noqa: S101
+    assert " " not in link  # noqa: S101
+
+
+def test_sdl_link_without_event_id_opens_the_logging_search():
+    """Without an event ID, the link carries the Logging filter and the window."""
     # Act
     link = _build(_match()).inject_expectation_trace_alert_link
 

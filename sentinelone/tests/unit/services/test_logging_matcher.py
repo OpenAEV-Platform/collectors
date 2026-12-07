@@ -171,35 +171,32 @@ def _marker_event_at(second: int, microsecond: int) -> LoggingEvent:
     )
 
 
-def test_event_before_a_fractional_start_is_not_evidence():
-    """The search starts at 08:00:00, but the inject only at 08:00:00.500."""
+def test_event_in_the_rounded_start_second_is_evidence():
+    """The inject starts at 08:00:00.500, but the search and link at 08:00:00."""
     # Arrange
     query = _fractional_window_query()
-    before = _marker_event_at(0, 100000)
-    on_start = _marker_event_at(0, 500000)
+    in_rounded_second = _marker_event_at(0, 100000)
+    before_search = LoggingEvent(
+        event_time=datetime(2026, 11, 24, 7, 59, 59, 900000, tzinfo=UTC),
+        src_process_name=f"{MARKER}.exe",
+    )
 
     # Act
-    result_before = match_logging_events(query, [before])
-    result_on_start = match_logging_events(query, [on_start])
+    result = match_logging_events(query, [in_rounded_second, before_search])
 
     # Assert
-    assert query.start <= before.event_time  # noqa: S101
-    assert result_before == []  # noqa: S101
-    assert result_on_start == [Match(TraceMatchType.MARKER, on_start)]  # noqa: S101
+    assert result == [Match(TraceMatchType.MARKER, in_rounded_second)]  # noqa: S101
 
 
-def test_event_after_a_fractional_end_is_not_evidence():
-    """The search ends at 08:00:43, but the inject at 08:00:42.300."""
+def test_event_in_the_rounded_end_second_is_evidence():
+    """The inject ends at 08:00:42.300, but the search and link at 08:00:43."""
     # Arrange
     query = _fractional_window_query()
-    after = _marker_event_at(42, 800000)
-    on_end = _marker_event_at(42, 300000)
+    in_rounded_second = _marker_event_at(42, 800000)
+    after_search = _marker_event_at(43, 100000)
 
     # Act
-    result_after = match_logging_events(query, [after])
-    result_on_end = match_logging_events(query, [on_end])
+    result = match_logging_events(query, [in_rounded_second, after_search])
 
     # Assert
-    assert after.event_time <= query.end  # noqa: S101
-    assert result_after == []  # noqa: S101
-    assert result_on_end == [Match(TraceMatchType.MARKER, on_end)]  # noqa: S101
+    assert result == [Match(TraceMatchType.MARKER, in_rounded_second)]  # noqa: S101

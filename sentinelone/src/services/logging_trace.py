@@ -2,7 +2,7 @@
 
 This module turns a Logging match into the expectation trace sent to
 OpenAEV. The trace says which signal matched, when the event happened, on
-which machine, and how to open the Logging search in the SentinelOne console.
+which machine, and how to open the event in the SentinelOne console.
 It never carries raw event content.
 """
 
@@ -15,6 +15,7 @@ from .exception import SentinelOneDataConversionError
 from .logging_fetch import LoggingEvent
 from .logging_matcher import Match
 from .logging_query import LoggingQuery
+from .utils.s1ql import s1ql_string
 
 LOG_PREFIX = "[SentinelOneLoggingTrace]"
 
@@ -61,7 +62,7 @@ def build_logging_trace(
                 f"({_event_reference(event)})"
             ),
             inject_expectation_trace_alert_link=_search_link(
-                base_url, query, self_hosted
+                base_url, query, event, self_hosted
             ),
             inject_expectation_trace_date=_utc_date(event.event_time),
             inject_expectation_trace_match_type=match.match_type,
@@ -82,10 +83,10 @@ def build_logging_trace(
 def _event_reference(event: LoggingEvent) -> str:
     """Name one event, so that each event of a search gets its own trace.
 
-    The platform keeps a single trace per expectation, source, name and link,
-    and every trace of an expectation links to the same search. Without the
-    event ID in the name, the events of the same type on the same machine
-    would collapse into one trace.
+    The platform keeps a single trace per expectation, source, name and link.
+    Events without an ID all link to the same search, so without the time in
+    the name, those of the same type on the same machine would collapse into
+    one trace. The ID in the name also lets a reader tell the traces apart.
 
     Args:
         event: The matching event.
@@ -101,29 +102,39 @@ def _event_reference(event: LoggingEvent) -> str:
     return f"at {event_time.isoformat(timespec='milliseconds').replace('+00:00', 'Z')}"
 
 
-def _search_link(base_url: str, query: LoggingQuery, self_hosted: bool) -> str:
-    """Build the console link that opens the Logging search.
+def _search_link(
+    base_url: str, query: LoggingQuery, event: LoggingEvent, self_hosted: bool
+) -> str:
+    """Build the console link that opens the event of the trace.
 
     Args:
         base_url: SentinelOne console URL.
         query: The Logging search.
+        event: The matching event.
         self_hosted: True on a Deep Visibility (self-hosted) console.
 
     Returns:
-        The Event Search link with the filter and the inject window, or the
-        console root on a self-hosted console. Empty when there is no URL.
+        The Event Search link on the inject window, with the Logging filter
+        and the event ID: the console shows only this event, and the reader
+        still sees the search that found it. Without an event ID, the link
+        has the Logging filter alone. On a self-hosted console, the console
+        root. Empty when there is no URL.
 
     """
     console = (base_url or "").strip().rstrip("/")
     if not console or self_hosted:
         return console
+    search_filter = query.filter
+    if event.event_id:
+        # A space joins two conditions with AND, like in the Logging filter.
+        search_filter = f"{query.filter} event.id = {s1ql_string(event.event_id)}"
     params = {
         "_categoryId": "eventSearch",
         # Event times are in milliseconds, like the window here.
         "startTime": int(query.start.timestamp() * 1000),
         "endTime": int(query.end.timestamp() * 1000),
         "gettingStarted": "false",
-        "filter": query.filter,
+        "filter": search_filter,
     }
     return f"{console}{EVENT_SEARCH_PATH}?{urlencode(params, quote_via=quote)}"
 
