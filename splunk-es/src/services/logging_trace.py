@@ -1,9 +1,9 @@
 """Splunk ES Logging trace builder.
 
 This module turns a Logging match into the expectation trace sent to
-OpenAEV. The trace says which signal matched, when the event happened and
-how to open the Logging search in Splunk Web; it never carries raw log
-content.
+OpenAEV. The trace says which signal matched, when the event happened, where
+it was logged, and how to open the event in Splunk Web; it never carries raw
+log content.
 """
 
 import logging
@@ -15,7 +15,9 @@ from ..models.configs.config_loader import ConfigLoader
 from .exception import SplunkESDataConversionError
 from .logging_matcher import Match
 from .logging_query import LoggingQuery
+from .models import LoggingEvent
 from .utils.search_url import build_search_url
+from .utils.spl import spl_string
 
 LOG_PREFIX = "[SplunkESLoggingTrace]"
 
@@ -49,8 +51,8 @@ class LoggingTraceBuilder:
             collector_id: ID of the collector.
 
         Returns:
-            The trace: Logging search link, event time in UTC, index of the
-            event and match type.
+            The trace: what was logged where, link to the event, event time
+            in UTC and match type.
 
         Raises:
             SplunkESDataConversionError: If the trace cannot be built (e.g.
@@ -61,15 +63,13 @@ class LoggingTraceBuilder:
             trace = ExpectationTrace(
                 inject_expectation_trace_expectation=expectation_id,
                 inject_expectation_trace_source_id=collector_id,
-                inject_expectation_trace_alert_name=(
-                    f"Splunk log event (index={match.event.index})"
-                ),
+                inject_expectation_trace_alert_name=self._name(match.event),
                 # The window is also in the SPL; repeating it in the link keeps
                 # the right range if the SPL ever loses it. Splunk's latest is
                 # exclusive, the window's is not.
                 inject_expectation_trace_alert_link=build_search_url(
                     str(self.config.splunk_es.base_url),
-                    query.spl,
+                    self._event_search(query, match.event),
                     web_base_url=self.config.splunk_es.web_base_url,
                     earliest=query.earliest,
                     latest=query.latest + 1,
@@ -89,6 +89,56 @@ class LoggingTraceBuilder:
             f"{match.match_type.value} at {trace.inject_expectation_trace_date}"
         )
         return trace
+
+    @staticmethod
+    def _name(event: LoggingEvent) -> str:
+        """Say in a few words what was logged and where, for a person.
+
+        Example: ``WinEventLog:Security on meereen (index=main)``.
+
+        The platform keeps a single trace per expectation, source, name and
+        link. An event with an address (``_cd``) has its own link, so its
+        name can repeat. An event without one links to the whole Logging
+        search, so its name ends with the event time to the millisecond, to
+        keep one trace per event.
+
+        Args:
+            event: The matching event.
+
+        Returns:
+            The sourcetype, host and index of the event.
+
+        """
+        name = (
+            f"{event.sourcetype or 'Log event'} "
+            f"on {event.host or 'unknown host'} (index={event.index})"
+        )
+        if not event.cd:
+            event_time = datetime.fromtimestamp(event.event_epoch, tz=timezone.utc)
+            name += f" at {event_time.isoformat(timespec='milliseconds').replace('+00:00', 'Z')}"
+        return name
+
+    @staticmethod
+    def _event_search(query: LoggingQuery, event: LoggingEvent) -> str:
+        """Build the search of the trace link: the Logging search, then this event.
+
+        Args:
+            query: The Logging search.
+            event: The matching event.
+
+        Returns:
+            The Logging search filtered on the event's index and address
+            (``_cd``), so that Splunk Web shows only this event and the
+            reader still sees the search that found it. Without an address,
+            the Logging search alone.
+
+        """
+        if not event.cd:
+            return query.spl
+        return (
+            f"{query.spl} | search index={spl_string(event.index)} "
+            f"_cd={spl_string(event.cd)}"
+        )
 
     @staticmethod
     def _utc_date(event_epoch: float) -> str:

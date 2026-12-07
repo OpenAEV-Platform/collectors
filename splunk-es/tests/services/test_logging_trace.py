@@ -1,6 +1,7 @@
 """Tests for the Splunk ES Logging trace builder and the trace match type."""
 
 import time
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from pydantic import ValidationError
@@ -115,11 +116,46 @@ class TestLoggingTraceBuilder:
         with pytest.raises(SplunkESDataConversionError):
             _build(Match(match_type=match.match_type, event=event))
 
-    def test_name_contains_the_index_of_the_event(self):
+    def test_link_opens_only_the_event_when_it_has_an_address(self):
+        match = _match()
+        event = match.event.model_copy(update={"cd": "12:3456"})
+
+        trace = _build(Match(match_type=match.match_type, event=event))
+
+        link = urlparse(trace.inject_expectation_trace_alert_link)
+        params = parse_qs(link.query)
+        assert params["q"] == [f'{SPL} | search index="sysmon" _cd="12:3456"']
+        assert params["earliest"] == ["1793605000"]
+        assert params["latest"] == ["1793612001"]
+
+    def test_name_says_what_logged_the_event_and_where(self):
+        match = _match(index="wineventlog")
+        event = match.event.model_copy(update={"cd": "12:3456"})
+
+        trace = _build(Match(match_type=match.match_type, event=event))
+
+        assert trace.inject_expectation_trace_alert_name == (
+            "XmlWinEventLog on ws-01 (index=wineventlog)"
+        )
+
+    def test_name_has_the_event_time_when_the_event_has_no_address(self):
+        # Without _cd every trace has the same link: the time tells them apart.
         trace = _build(_match(index="wineventlog"))
 
         assert trace.inject_expectation_trace_alert_name == (
-            "Splunk log event (index=wineventlog)"
+            "XmlWinEventLog on ws-01 (index=wineventlog) at 2026-11-02T08:35:12.734Z"
+        )
+
+    def test_name_without_sourcetype_or_host(self):
+        match = _match()
+        event = match.event.model_copy(
+            update={"sourcetype": None, "host": None, "cd": "12:3456"}
+        )
+
+        trace = _build(Match(match_type=match.match_type, event=event))
+
+        assert trace.inject_expectation_trace_alert_name == (
+            "Log event on unknown host (index=sysmon)"
         )
 
     @pytest.mark.parametrize("match_type", list(TraceMatchType))
@@ -134,14 +170,12 @@ class TestLoggingTraceBuilder:
         assert api_dict["inject_expectation_trace_expectation"] == "exp-1"
         assert api_dict["inject_expectation_trace_source_id"] == "collector-1"
 
-    def test_payload_carries_no_event_content(self):
+    def test_payload_carries_no_raw_event_content(self):
         api_dict = _build().to_api_dict()
 
         assert set(api_dict) == DETECTION_KEYS | {"inject_expectation_trace_match_type"}
         for value in api_dict.values():
             assert "SECRET-RAW-CONTENT" not in value
-            assert "ws-01" not in value
-            assert "XmlWinEventLog" not in value
 
     def test_invalid_trace_raises_a_conversion_error(self):
         with pytest.raises(SplunkESDataConversionError):

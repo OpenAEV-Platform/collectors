@@ -20,6 +20,7 @@ from src.models.configs import ConfigBaseSettings
 LOG_PREFIX = "[SplunkESConfig]"
 
 MAX_LOGGING_INTERVAL = timedelta(hours=1)
+MAX_LOGGING_TRACES = 1000
 
 
 class _ConfigLoaderSplunkES(ConfigBaseSettings):
@@ -121,7 +122,8 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
         description="SPL template of the Logging search, to adapt it to your "
         "data (sourcetypes, data models, field names). Placeholders: {indexes}, "
         "{earliest}, {latest}, {terms}, {source_ips}, {target_ips}. Must "
-        "include '| table _time, index, _raw'. Leave empty to use the built-in "
+        "include '| table _time, index, _raw' (add _cd to link each trace to "
+        "its event). Leave empty to use the built-in "
         "search.",
     )
     logging_max_interval: timedelta = Field(
@@ -131,6 +133,14 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
         "expectation (ISO 8601, at most PT1H). Searches start every collector "
         "period and their interval doubles while nothing is found; a value "
         "below the collector period means the period.",
+    )
+    logging_max_traces: int = Field(
+        alias="SPLUNKES_LOGGING_MAX_TRACES",
+        default=50,
+        description="Most traces sent for one LOGGING expectation (1 to "
+        f"{MAX_LOGGING_TRACES}). Every matching event becomes a trace, the "
+        "strongest first (marker, then source IP, then target IP); the "
+        "events beyond this number are not sent.",
     )
 
     @field_validator(
@@ -204,6 +214,17 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
             )
         return value
 
+    @field_validator("logging_max_traces")
+    @classmethod
+    def _check_logging_max_traces(cls, value: int) -> int:
+        """Keep the number of Logging traces per expectation in its range."""
+        if not 1 <= value <= MAX_LOGGING_TRACES:
+            raise ValueError(
+                "SPLUNKES_LOGGING_MAX_TRACES must be a whole number from 1 to "
+                f"{MAX_LOGGING_TRACES}, got {value}"
+            )
+        return value
+
     @model_validator(mode="after")
     def _require_credentials(self) -> "_ConfigLoaderSplunkES":
         """Require a token, or both a username and a password.
@@ -240,7 +261,7 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
         return self
 
     # Defined last on purpose: it wraps the other validators of these fields.
-    @field_validator("logging_max_interval", mode="wrap")
+    @field_validator("logging_max_interval", "logging_max_traces", mode="wrap")
     @classmethod
     def _ignore_invalid_logging_setting_when_disabled(
         cls, value: object, handler: ValidatorFunctionWrapHandler, info: ValidationInfo

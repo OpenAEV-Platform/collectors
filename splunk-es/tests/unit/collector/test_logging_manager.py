@@ -20,13 +20,14 @@ from src.services.logging_fetch import (
     LoggingMalformed,
     LoggingRows,
 )
-from src.services.logging_matcher import Match, NoMatch
+from src.services.logging_matcher import Match
 from src.services.logging_query import LoggingQuery, Unqueryable
 from src.services.models import LoggingEvent
 
 COLLECTOR_ID = "collector-1"
 PERIOD = timedelta(minutes=1)
 MAX_INTERVAL = timedelta(minutes=15)
+MAX_TRACES = 50
 START = datetime(2026, 11, 3, 8, 0, tzinfo=timezone.utc)
 QUERY = LoggingQuery(
     spl="search index IN (sysmon) ...",
@@ -37,6 +38,19 @@ QUERY = LoggingQuery(
     latest=1_793_696_400,
 )
 EVENT = LoggingEvent(event_epoch=1_793_692_900.0, index="sysmon", raw="oaev-implant")
+
+
+def _matches(count: int) -> list[Match]:
+    """Distinct matches, one per event, as the matcher returns them."""
+    return [
+        Match(
+            match_type=TraceMatchType.MARKER,
+            event=LoggingEvent(
+                event_epoch=EVENT.event_epoch + i, index="sysmon", raw="oaev-implant"
+            ),
+        )
+        for i in range(count)
+    ]
 
 
 class Clock:
@@ -81,6 +95,7 @@ class Harness:
         self,
         expectations: list[LoggingExpectation],
         max_interval: timedelta = MAX_INTERVAL,
+        max_traces: int = MAX_TRACES,
     ) -> None:
         self.expectations = expectations
         self.api = MagicMock()
@@ -90,9 +105,9 @@ class Harness:
         self.build_query = MagicMock(return_value=QUERY)
         self.fetch_events = MagicMock(return_value=LoggingRows(events=[EVENT]))
         self.matcher = MagicMock()
-        self.matcher.match.return_value = Match(
-            match_type=TraceMatchType.MARKER, event=EVENT
-        )
+        self.matcher.match.return_value = [
+            Match(match_type=TraceMatchType.MARKER, event=EVENT)
+        ]
         self.trace_builder = MagicMock()
         self.trace_builder.build.side_effect = (
             lambda match, query, expectation_id, collector_id: _trace(expectation_id)
@@ -107,6 +122,7 @@ class Harness:
             trace_builder=self.trace_builder,
             period=PERIOD,
             max_interval=max_interval,
+            max_traces=max_traces,
             on_suspend=self.on_suspend,
             matcher=self.matcher,
             now=self.clock,
@@ -183,7 +199,7 @@ class TestLoggingManagerResults:
         expectation = _expectation()
         harness = Harness([expectation])
         match = Match(match_type=TraceMatchType.SOURCE_IP, event=EVENT)
-        harness.matcher.match.return_value = match
+        harness.matcher.match.return_value = [match]
 
         harness.process()
 
@@ -214,7 +230,7 @@ class TestLoggingManagerResults:
 
     def test_no_match_sends_nothing(self):
         harness = Harness([_expectation()])
-        harness.matcher.match.return_value = NoMatch()
+        harness.matcher.match.return_value = []
 
         summary = harness.process()
 
@@ -321,6 +337,86 @@ class TestLoggingManagerResults:
 
         harness.build_query.assert_not_called()
         assert summary.deferred == 1
+
+
+class TestLoggingManagerTraces:
+    """Every matching event becomes a trace, up to the maximum."""
+
+    def test_every_match_becomes_a_trace_with_a_single_update(self):
+        expectation = _expectation()
+        harness = Harness([expectation])
+        matches = _matches(3)
+        harness.matcher.match.return_value = matches
+
+        summary = harness.process()
+
+        built = [c.args[0] for c in harness.trace_builder.build.call_args_list]
+        assert built == matches
+        assert harness.bulk_inputs() == [
+            {
+                _id(expectation): {
+                    "collector_id": COLLECTOR_ID,
+                    "result": "Logged",
+                    "is_success": True,
+                }
+            }
+        ]
+        assert len(harness.submit_traces.call_args.args[0]) == 3
+        assert summary.logged == 1
+
+    def test_only_the_strongest_matches_are_sent_and_the_cut_is_logged(self):
+        expectation = _expectation()
+        harness = Harness([expectation], max_traces=2)
+        matches = _matches(3)
+        harness.matcher.match.return_value = matches
+
+        with patch.object(harness.manager.logger, "info") as info:
+            harness.process()
+
+        built = [c.args[0] for c in harness.trace_builder.build.call_args_list]
+        assert built == matches[:2]
+        assert len(harness.submit_traces.call_args.args[0]) == 2
+        cut = [c.args[0] for c in info.call_args_list if "matching events" in c.args[0]]
+        assert len(cut) == 1
+        assert _id(expectation) in cut[0]
+        assert "3 matching events, sending the 2 strongest" in cut[0]
+
+    def test_no_cut_is_logged_up_to_the_maximum(self):
+        harness = Harness([_expectation()], max_traces=2)
+        harness.matcher.match.return_value = _matches(2)
+
+        with patch.object(harness.manager.logger, "info") as info:
+            harness.process()
+
+        assert not [c for c in info.call_args_list if "matching events" in c.args[0]]
+
+    def test_a_failed_trace_is_left_out_and_the_others_are_sent(self):
+        harness = Harness([_expectation()])
+        matches = _matches(3)
+        harness.matcher.match.return_value = matches
+
+        def build(match, query, expectation_id, collector_id):
+            if match is matches[1]:
+                raise SplunkESDataConversionError("event time out of range")
+            return _trace(expectation_id)
+
+        harness.trace_builder.build.side_effect = build
+
+        summary = harness.process()
+
+        assert len(harness.submit_traces.call_args.args[0]) == 2
+        assert summary.logged == 1
+        assert summary.errors == 1
+
+    def test_all_traces_are_submitted_in_one_call(self):
+        harness = Harness([_expectation(), _expectation()])
+        harness.matcher.match.return_value = _matches(3)
+
+        summary = harness.process()
+
+        harness.submit_traces.assert_called_once()
+        assert len(harness.submit_traces.call_args.args[0]) == 6
+        assert summary.errors == 0
 
 
 class TestLoggingManagerFetch:
@@ -463,9 +559,9 @@ class TestLoggingManagerUpdates:
             LoggingRows(events=[EVENT]),
         ]
         harness.matcher.match.side_effect = [
-            Match(match_type=TraceMatchType.MARKER, event=EVENT),
-            NoMatch(),
-            Match(match_type=TraceMatchType.SOURCE_IP, event=EVENT),
+            [Match(match_type=TraceMatchType.MARKER, event=EVENT)],
+            [],
+            [Match(match_type=TraceMatchType.SOURCE_IP, event=EVENT)],
         ]
         harness.api.inject_expectation.bulk_update.side_effect = RuntimeError("500")
 
@@ -577,7 +673,7 @@ class TestLoggingManagerSuspension:
     def test_suspension_drops_the_search_schedule(self):
         searched, refused = _expectation(), _expectation()
         harness = Harness([searched, refused])
-        harness.matcher.match.return_value = NoMatch()
+        harness.matcher.match.return_value = []
         harness.fetch_events.side_effect = [
             LoggingRows(events=[EVENT]),
             LoggingAuthError(403),
@@ -591,7 +687,7 @@ class TestLoggingManagerSuspension:
 def _slow_harness(count: int, search_seconds: int) -> Harness:
     """A harness whose searches find nothing and take some time each."""
     harness = Harness([_expectation() for _ in range(count)])
-    harness.matcher.match.return_value = NoMatch()
+    harness.matcher.match.return_value = []
 
     def slow_search(query):
         harness.clock.advance(timedelta(seconds=search_seconds))
@@ -633,7 +729,7 @@ class TestLoggingManagerBudget:
     def test_never_searched_expectations_go_before_due_ones(self):
         old, new = _expectation(), _expectation()
         harness = Harness([old])
-        harness.matcher.match.return_value = NoMatch()
+        harness.matcher.match.return_value = []
         harness.process()
         harness.clock.advance(PERIOD)
         harness.expectations = [old, new]
@@ -706,7 +802,7 @@ class TestLoggingManagerBackoff:
 
     def _no_match_harness(self, max_interval: timedelta = MAX_INTERVAL) -> Harness:
         harness = Harness([_expectation()], max_interval=max_interval)
-        harness.matcher.match.return_value = NoMatch()
+        harness.matcher.match.return_value = []
         return harness
 
     def _searched_at(self, harness: Harness, minutes: int) -> list[int]:
@@ -824,8 +920,8 @@ class TestLoggingManagerBackoff:
     def test_match_drops_the_state(self):
         harness = Harness([_expectation()])
         harness.matcher.match.side_effect = [
-            NoMatch(),
-            Match(match_type=TraceMatchType.MARKER, event=EVENT),
+            [],
+            [Match(match_type=TraceMatchType.MARKER, event=EVENT)],
         ]
         harness.process()
         harness.clock.advance(PERIOD)
@@ -859,6 +955,7 @@ class TestLoggingManagerBackoff:
                 trace_builder=harness.trace_builder,
                 period=timedelta(minutes=5),
                 max_interval=timedelta(minutes=2),
+                max_traces=MAX_TRACES,
                 on_suspend=harness.on_suspend,
             )
 
@@ -877,6 +974,7 @@ class TestLoggingManagerBackoff:
                 trace_builder=harness.trace_builder,
                 period=PERIOD,
                 max_interval=MAX_INTERVAL,
+                max_traces=MAX_TRACES,
                 on_suspend=harness.on_suspend,
             )
 
