@@ -21,3 +21,6 @@ sentinelone:
   # Longest time between two Logging searches of the same expectation (at most
   # PT1H). Searches start every collector period and back off while nothing is found.
   # logging_max_interval: 'PT15M'
+  # Most traces sent for one Logging expectation (1 to 1000). Every matching event
+  # becomes a trace, the strongest first; the events beyond this number are not sent.
+  # logging_max_traces: 50

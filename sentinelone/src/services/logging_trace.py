@@ -12,6 +12,7 @@ from urllib.parse import quote, urlencode
 
 from ..collector.models import ExpectationTrace
 from .exception import SentinelOneDataConversionError
+from .logging_fetch import LoggingEvent
 from .logging_matcher import Match
 from .logging_query import LoggingQuery
 
@@ -41,8 +42,8 @@ def build_logging_trace(
         self_hosted: True on a Deep Visibility (self-hosted) console.
 
     Returns:
-        The trace: event type and machine, link to the search, event time in
-        UTC and match type.
+        The trace: event type, machine and event ID, link to the search,
+        event time in UTC and match type.
 
     Raises:
         SentinelOneDataConversionError: If the trace cannot be built (e.g.
@@ -56,7 +57,8 @@ def build_logging_trace(
             inject_expectation_trace_source_id=collector_id,
             inject_expectation_trace_alert_name=(
                 f"SentinelOne event: {event.event_type or 'unknown type'} "
-                f"on {event.endpoint_name or 'unknown machine'}"
+                f"on {event.endpoint_name or 'unknown machine'} "
+                f"({_event_reference(event)})"
             ),
             inject_expectation_trace_alert_link=_search_link(
                 base_url, query, self_hosted
@@ -75,6 +77,28 @@ def build_logging_trace(
         f"{match.match_type.value} at {trace.inject_expectation_trace_date}"
     )
     return trace
+
+
+def _event_reference(event: LoggingEvent) -> str:
+    """Name one event, so that each event of a search gets its own trace.
+
+    The platform keeps a single trace per expectation, source, name and link,
+    and every trace of an expectation links to the same search. Without the
+    event ID in the name, the events of the same type on the same machine
+    would collapse into one trace.
+
+    Args:
+        event: The matching event.
+
+    Returns:
+        ``event id <id>``, or ``at <time>`` to the millisecond when the event
+        has no ID.
+
+    """
+    if event.event_id:
+        return f"event id {event.event_id}"
+    event_time = event.event_time.astimezone(timezone.utc)
+    return f"at {event_time.isoformat(timespec='milliseconds').replace('+00:00', 'Z')}"
 
 
 def _search_link(base_url: str, query: LoggingQuery, self_hosted: bool) -> str:

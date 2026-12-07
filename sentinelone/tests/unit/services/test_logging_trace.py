@@ -50,11 +50,15 @@ def _build(match: Match, base_url: str = CONSOLE, self_hosted: bool = False):
 def test_trace_names_the_event_and_keeps_the_match_type():
     """The trace says what happened, where, when, and which signal matched."""
     # Act
-    trace = _build(_match(event_type="Process Creation", endpoint_name="meereen"))
+    trace = _build(
+        _match(
+            event_type="Process Creation", endpoint_name="meereen", event_id="01JABC"
+        )
+    )
 
     # Assert
     assert trace.inject_expectation_trace_alert_name == (  # noqa: S101
-        "SentinelOne event: Process Creation on meereen"
+        "SentinelOne event: Process Creation on meereen (event id 01JABC)"
     )
     assert trace.inject_expectation_trace_date == "2026-11-24T08:30:15Z"  # noqa: S101
     assert trace.inject_expectation_trace_match_type == (  # noqa: S101
@@ -64,12 +68,28 @@ def test_trace_names_the_event_and_keeps_the_match_type():
     assert trace.inject_expectation_trace_source_id == "collector-1"  # noqa: S101
 
 
-def test_trace_name_without_type_or_machine():
-    """Missing event fields still give a readable name."""
+def test_trace_name_without_type_machine_or_id():
+    """Missing event fields still give a readable name; the time names the event."""
     trace = _build(_match())
 
     assert trace.inject_expectation_trace_alert_name == (  # noqa: S101
-        "SentinelOne event: unknown type on unknown machine"
+        "SentinelOne event: unknown type on unknown machine "
+        "(at 2026-11-24T08:30:15.900Z)"
+    )
+
+
+def test_two_events_of_the_same_type_get_different_names_and_the_same_link():
+    """The platform keeps one trace per name and link: the event ID tells them apart."""
+    # Act
+    first = _build(_match(event_type="Process Creation", event_id="1"))
+    second = _build(_match(event_type="Process Creation", event_id="2"))
+
+    # Assert
+    assert first.inject_expectation_trace_alert_name != (  # noqa: S101
+        second.inject_expectation_trace_alert_name
+    )
+    assert first.inject_expectation_trace_alert_link == (  # noqa: S101
+        second.inject_expectation_trace_alert_link
     )
 
 
