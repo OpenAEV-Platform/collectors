@@ -507,7 +507,97 @@ class TestDeviceDrilldown(unittest.TestCase):
         self.assertIn("2026-11-25T20:54:00+00:00", query)
         self.assertIn("2026-11-25T21:02:00+00:00", query)
         self.assertIn('startswith "oaev-implant-"', query)
-        self.assertIn("take 50", query)
+        self.assertIn(f"take {fetcher_module.MAX_DEVICE_DRILLDOWN_ROWS}", query)
+
+    def test_device_hunting_query_reduces_to_implant_names_before_the_cap(self):
+        """One row per implant name, latest activity first, then the cap (collectors#740)."""
+        query = fetcher_module.DefenderDataFetcher.build_device_hunting_query(
+            self._custom_detection_alert(), DEVICE
+        )
+        self.assertNotIn("distinct FileName", query)
+        self.assertIn(
+            "pack_array(FileName, InitiatingProcessFileName,"
+            " InitiatingProcessParentFileName)",
+            query,
+        )
+        self.assertIn("mv-expand ImplantName = Names to typeof(string)", query)
+        self.assertIn('where ImplantName startswith "oaev-implant-"', query)
+        self.assertIn("summarize LastSeen = max(Timestamp) by ImplantName", query)
+        # the order is set before the cap, never after it
+        self.assertLess(query.index("summarize"), query.index("order by LastSeen desc"))
+        self.assertLess(
+            query.index("order by LastSeen desc"),
+            query.index(f"take {fetcher_module.MAX_DEVICE_DRILLDOWN_ROWS}"),
+        )
+        self.assertGreaterEqual(fetcher_module.MAX_DEVICE_DRILLDOWN_ROWS, 100)
+
+    @patch.object(fetcher_module, "MSGraphAuthClient")
+    @patch.object(fetcher_module, "Session")
+    def test_target_implant_after_more_than_fifty_names_matches(
+        self, mock_session_class, mock_auth_client
+    ):
+        """A busy device: 86 implant names, the target one last (collectors#740)."""
+        fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
+        others = [
+            {"ImplantName": f"oaev-implant-{index:08d}-aaaa-bbbb-cccc-dddddddddddd.exe"}
+            for index in range(85)
+        ]
+        session.post.return_value = self._rows_response(
+            [*others, {"ImplantName": f"{IMPLANT}.exe"}]
+        )
+        alert = self._custom_detection_alert()
+
+        fetcher.drill_down([alert])
+
+        self.assertEqual(len(alert.drilldown_process_names), 86)
+        self.assertIn(f"{IMPLANT}.exe", alert.drilldown_process_names)
+        self.assertTrue(_matches(alert))
+
+    @patch.object(fetcher_module, "MSGraphAuthClient")
+    @patch.object(fetcher_module, "Session")
+    def test_long_lived_alert_matches_the_inject_of_its_latest_activity(
+        self, mock_session_class, mock_auth_client
+    ):
+        """An NRT alert active for days reads the 6 h before its latest activity."""
+        fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
+        session.post.return_value = self._rows_response(
+            [{"ImplantName": f"{IMPLANT}.exe"}]
+        )
+        alert = self._custom_detection_alert()
+        alert.first_activity_date_time = alert.last_activity_date_time - timedelta(
+            days=7
+        )
+
+        fetcher.drill_down([alert])
+
+        query = session.post.call_args.kwargs["json"]["Query"]
+        self.assertIn("2026-11-25T14:58:00+00:00", query)
+        self.assertIn("2026-11-25T21:02:00+00:00", query)
+        self.assertTrue(_matches(alert))
+
+    @patch.object(fetcher_module, "MSGraphAuthClient")
+    @patch.object(fetcher_module, "Session")
+    def test_device_drilldown_cap_reached_is_logged(
+        self, mock_session_class, mock_auth_client
+    ):
+        fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
+        session.post.return_value = self._rows_response(
+            [
+                {"ImplantName": f"oaev-implant-{index:08d}.exe"}
+                for index in range(fetcher_module.MAX_DEVICE_DRILLDOWN_ROWS)
+            ]
+        )
+        alert = self._custom_detection_alert()
+
+        with self.assertLogs(fetcher_module.logger, level="INFO") as logs:
+            fetcher.drill_down([alert])
+
+        self.assertTrue(
+            any(
+                "Device drill-down cap" in line and f"alert id={alert.id}" in line
+                for line in logs.output
+            )
+        )
 
     def test_device_hunting_query_refuses_an_unexpected_device_id(self):
         alert = self._custom_detection_alert()
@@ -536,9 +626,8 @@ class TestDeviceDrilldown(unittest.TestCase):
         session.post.return_value = self._rows_response(
             [
                 {
-                    "FileName": "powershell.exe",
-                    "InitiatingProcessFileName": f"{IMPLANT}.exe",
-                    "InitiatingProcessParentFileName": "svchost.exe",
+                    "ImplantName": f"{IMPLANT}.exe",
+                    "LastSeen": "2026-11-25T21:00:00Z",
                 }
             ]
         )
@@ -559,13 +648,7 @@ class TestDeviceDrilldown(unittest.TestCase):
     ):
         fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
         session.post.return_value = self._rows_response(
-            [
-                {
-                    "FileName": "powershell.exe",
-                    "InitiatingProcessFileName": f"{OTHER_IMPLANT}.exe",
-                    "InitiatingProcessParentFileName": "svchost.exe",
-                }
-            ]
+            [{"ImplantName": f"{OTHER_IMPLANT}.exe"}]
         )
         alert = self._custom_detection_alert()
 
@@ -592,13 +675,7 @@ class TestDeviceDrilldown(unittest.TestCase):
     ):
         fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
         session.post.return_value = self._rows_response(
-            [
-                {
-                    "FileName": "powershell.exe",
-                    "InitiatingProcessFileName": "svchost.exe",
-                    "InitiatingProcessParentFileName": "services.exe",
-                }
-            ]
+            [{"ImplantName": "svchost.exe"}]
         )
         alert = self._custom_detection_alert()
 
@@ -613,7 +690,7 @@ class TestDeviceDrilldown(unittest.TestCase):
     ):
         fetcher, session = self._fetcher(mock_session_class, mock_auth_client)
         session.post.return_value = self._rows_response(
-            [{"InitiatingProcessFileName": f"{IMPLANT}.exe"}]
+            [{"ImplantName": f"{IMPLANT}.exe"}]
         )
         alerts = [self._custom_detection_alert(), self._custom_detection_alert()]
 

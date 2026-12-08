@@ -223,8 +223,10 @@ graph query, and the matching decisions. A common cause of "nothing detected" is
   alone never match.
 - An alert with device evidence only (a custom detection rule maps device, user or mailbox entities, never a process)
   is drilled down by device and time: one advanced hunting query on `DeviceProcessEvents` for its `mdeDeviceId`, in its
-  `firstActivityDateTime` .. `lastActivityDateTime` window widened by 2 minutes on each side (at most 6 hours), keeping
-  at most 50 rows that name an OpenAEV implant. The implant name of the expected inject must be in those rows: the host
-  and the time alone never match. Identical queries run once per fetch and share the 50-query cap.
+  `firstActivityDateTime` .. `lastActivityDateTime` window widened by 2 minutes on each side (at most the 6 hours before
+  the last activity). The query reduces the file, parent and grandparent columns to one row per OpenAEV implant name,
+  ordered by that implant's latest activity, and keeps at most 500 names (a cap reached is logged with the alert id).
+  The implant name of the expected inject must be in those rows: the host and the time alone never match. Identical
+  queries run once per fetch and share the 50-query cap.
 - The required Microsoft permissions and endpoints reflect the current implementation. Microsoft may change its API over
   time, so always confirm against the official documentation before deploying.

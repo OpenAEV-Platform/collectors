@@ -33,9 +33,12 @@ IMPLANT_NAME_MARKER = "oaev-implant-"
 DRILLDOWN_HALF_WINDOW = timedelta(minutes=2)
 MAX_DRILLDOWNS_PER_FETCH = 50
 # Bounds of the drill-down by device and time (collectors#737): longest activity
-# window read before the margin, and rows kept per lookup.
+# window read before the margin, and implant names kept per lookup. The query
+# returns one row per implant name, most recently active first (collectors#740),
+# so the cap counts inject runs on the device, never process triples.
 MAX_DEVICE_DRILLDOWN_WINDOW = timedelta(hours=6)
-MAX_DEVICE_DRILLDOWN_ROWS = 50
+MAX_DEVICE_DRILLDOWN_ROWS = 500
+DEVICE_DRILLDOWN_COLUMN = "ImplantName"
 DEVICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,128}$")
 
 
@@ -262,11 +265,14 @@ class DefenderDataFetcher:
 
     @staticmethod
     def build_device_hunting_query(alert: Alert, device_id: str) -> str | None:
-        """KQL reading the implant processes of one device in the alert's window.
+        """KQL reading the implant names active on one device in the alert's window.
 
-        Only rows naming an OpenAEV implant are returned, so the host and the
-        time alone never attribute the alert. Returns None for an unexpected
-        device id.
+        Only names of OpenAEV implants are returned, so the host and the time
+        alone never attribute the alert. The three process columns are reduced
+        to one implant name per row before the cap, ordered by the name's latest
+        activity (collectors#740): the implant behind the alert's latest
+        activity is always kept, whatever else ran on the device. Returns None
+        for an unexpected device id.
         """
         if not DEVICE_ID_PATTERN.match(device_id):
             return None
@@ -287,8 +293,12 @@ class DefenderDataFetcher:
             f' or InitiatingProcessFileName startswith "{IMPLANT_NAME_MARKER}"'
             " or InitiatingProcessParentFileName startswith"
             f' "{IMPLANT_NAME_MARKER}"'
-            " | distinct FileName, InitiatingProcessFileName,"
-            " InitiatingProcessParentFileName"
+            " | project Timestamp, Names = pack_array(FileName,"
+            " InitiatingProcessFileName, InitiatingProcessParentFileName)"
+            f" | mv-expand {DEVICE_DRILLDOWN_COLUMN} = Names to typeof(string)"
+            f' | where {DEVICE_DRILLDOWN_COLUMN} startswith "{IMPLANT_NAME_MARKER}"'
+            f" | summarize LastSeen = max(Timestamp) by {DEVICE_DRILLDOWN_COLUMN}"
+            " | order by LastSeen desc"
             f" | take {MAX_DEVICE_DRILLDOWN_ROWS}"
         )
 
@@ -350,11 +360,7 @@ class DefenderDataFetcher:
                     self.build_device_hunting_query(alert, device_id)
                     for device_id in alert.device_ids()
                 ]
-                columns = (
-                    "FileName",
-                    "InitiatingProcessFileName",
-                    "InitiatingProcessParentFileName",
-                )
+                columns = (DEVICE_DRILLDOWN_COLUMN,)
                 implants_only = True
             else:
                 continue
@@ -374,6 +380,13 @@ class DefenderDataFetcher:
                     if rows is None:
                         return
                     cache[query] = rows
+                    if implants_only and len(rows) >= MAX_DEVICE_DRILLDOWN_ROWS:
+                        logger.info(
+                            f"{LOG_PREFIX} Device drill-down cap of "
+                            f"{MAX_DEVICE_DRILLDOWN_ROWS} implant names reached on "
+                            f"alert id={alert.id}: the least recently active "
+                            "implants of the window are not read"
+                        )
                 for row in rows:
                     for column in columns:
                         value = row.get(column)
