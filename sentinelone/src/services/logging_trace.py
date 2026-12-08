@@ -78,18 +78,11 @@ def build_logging_trace(
 
 
 def _trace_name(event: LoggingEvent) -> str:
-    """Say in a few words what the event shows, for a person reading the trace.
-
+    """The platform keeps a single trace per expectation, source, name and link.
     Examples: ``Process Creation on meereen: powershell.exe``,
     ``File Deletion on meereen: report.txt by cmd.exe``,
     ``Behavioral Indicators on meereen: MaliciousAttackSequence by cmd.exe``,
     ``IP Connect on meereen: 10.66.30.12 → 5.135.76.6``.
-
-    The platform keeps a single trace per expectation, source, name and link.
-    An event with an ID has its own link, so its name can repeat. An event
-    without an ID links to the whole Logging search, so its name ends with a
-    fingerprint of the event, to keep one trace per event even when two
-    events share the same details and time.
 
     Args:
         event: The matching event.
