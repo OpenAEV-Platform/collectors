@@ -92,15 +92,8 @@ class LoggingTraceBuilder:
 
     @staticmethod
     def _name(event: LoggingEvent) -> str:
-        """Say in a few words what was logged and where, for a person.
-
-        Example: ``WinEventLog:Security on meereen (index=main)``.
-
-        The platform keeps a single trace per expectation, source, name and
-        link. An event with an address (``_cd``) has its own link, so its
-        name can repeat. An event without one links to the whole Logging
-        search, so its name ends with the event time to the millisecond, to
-        keep one trace per event.
+        """The platform keeps a single trace per expectation, source, name and
+        link.
 
         Args:
             event: The matching event.
