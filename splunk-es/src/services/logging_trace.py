@@ -6,6 +6,7 @@ it was logged, and how to open the event in Splunk Web; it never carries raw
 log content.
 """
 
+import hashlib
 import logging
 import math
 from datetime import datetime, timezone
@@ -99,7 +100,8 @@ class LoggingTraceBuilder:
             event: The matching event.
 
         Returns:
-            The sourcetype, host and index of the event.
+            The sourcetype, host and index of the event, plus the fingerprint
+            when the event has no address.
 
         """
         name = (
@@ -107,8 +109,8 @@ class LoggingTraceBuilder:
             f"on {event.host or 'unknown host'} (index={event.index})"
         )
         if not event.cd:
-            event_time = datetime.fromtimestamp(event.event_epoch, tz=timezone.utc)
-            name += f" at {event_time.isoformat(timespec='milliseconds').replace('+00:00', 'Z')}"
+            fingerprint = hashlib.sha256(event.raw.encode("utf-8")).hexdigest()[:12]
+            name += f" (event {fingerprint})"
         return name
 
     @staticmethod

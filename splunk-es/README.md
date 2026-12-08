@@ -148,7 +148,9 @@ types. Leave it empty to use the built-in search. The template supports the foll
 
 The search must return the `_time`, `index` and `_raw` fields (for example with `| table _time, index, _raw`): rows
 without them are skipped. Also return `_cd` (the Splunk event address), so that each trace links to its own event;
-without it, every trace links to the whole search and its name carries the event time. A template that does not start with `search` or `|` gets `search ` added in front. An unknown
+without it, every trace links to the whole search and its name carries a short fingerprint of
+the raw event, so that two events stay two traces. A template that does not start with `search` or `|` gets
+`search ` added in front. An unknown
 placeholder stops the collector at startup; write a literal brace as `{{` or `}}`. The built-in template is:
 
 ```spl
