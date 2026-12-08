@@ -109,7 +109,7 @@ def build_logging_query(
     if not start_dates:
         return Unqueryable("no start_date")
     # Round the window outwards: it can only grow by under a second, never
-    # lose the end of the inject. The matcher uses the same window.
+    # lose the end of the inject (the matcher compares exact event times).
     earliest = to_epoch(start_dates[0])
     latest = to_epoch_ceil(end_dates[0])
     if earliest is None or latest is None:

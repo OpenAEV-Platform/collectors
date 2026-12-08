@@ -166,15 +166,6 @@ class TestLoggingMatcherNoMatch:
 
         assert result == [Match(match_type=TraceMatchType.MARKER, event=at_end)]
 
-    def test_event_in_the_last_second_of_the_search_is_kept(self):
-        # Splunk searches up to latest + 1 (exclusive): the matcher keeps the
-        # same events, so the trace count matches the Splunk search.
-        last_second = _event(f"Image={MARKER}.exe", offset=3600.5)
-
-        result = _match(_query(), [last_second])
-
-        assert result == [Match(match_type=TraceMatchType.MARKER, event=last_second)]
-
     def test_hostname_only_is_not_a_match(self):
         # The search carries no hostname signal: a host name alone never counts.
         event = _event("host=ws-01 ComputerName=ws-01.corp.example")

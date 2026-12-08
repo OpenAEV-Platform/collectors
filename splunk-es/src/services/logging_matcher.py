@@ -1,7 +1,7 @@
 """Splunk ES Logging matcher.
 
 This module decides which raw log events returned by the Logging search
-record an inject: an event inside the search window that contains the inject
+record an inject: an event inside the inject window that contains the inject
 marker or one of its source or target IPs. One such event is enough to report
 the inject as Logged, and every one of them becomes a trace.
 """
@@ -105,9 +105,7 @@ class LoggingMatcher:
         matches: list[Match] = []
         outside_window = 0
         for event in events:
-            # The search window, like the search and the trace link: Splunk's
-            # latest is exclusive, so the window ends before latest + 1.
-            if not query.earliest <= event.event_epoch < query.latest + 1:
+            if not query.earliest <= event.event_epoch <= query.latest:
                 outside_window += 1
                 continue
             match_type = self._strongest_signal(event, signatures)
