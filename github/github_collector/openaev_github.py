@@ -249,8 +249,12 @@ class OpenAEVGitHub(CollectorDaemon):  # type: ignore[misc]
         known_assets: list[dict[str, Any]],
         seen: set[str],
         result: InventoryResult,
+        failed: set[str] | None = None,
     ) -> None:
         """Act on the assets whose complete listing in this run no longer returns them.
+
+        *failed* holds the references this run listed but could not upsert: they are still on
+        GitHub, so they are never acted on; the other assets of their owner still are.
 
         A repository GitHub no longer returns, or an archived one the settings drop
         (``github_include_archived`` off), and its workflows and packages, are acted on with
@@ -269,7 +273,7 @@ class OpenAEVGitHub(CollectorDaemon):  # type: ignore[misc]
         for known in known_assets:
             reference = normalized(known.get("asset_external_reference"))
             name = known.get("asset_name") or ""
-            if not reference or reference in seen:
+            if not reference or reference in seen or reference in (failed or set()):
                 continue
             if owner_of(name) not in result.complete_owners:
                 continue
@@ -318,6 +322,7 @@ class OpenAEVGitHub(CollectorDaemon):  # type: ignore[misc]
             result = inventory.collect()
             self.logger.info(f"Total GitHub assets to upsert: {len(result.assets)}")
             seen: set[str] = set()
+            failed: set[str] = set()
             for asset in result.assets:
                 tag_ids = self._tag_ids([SOURCE_TAG, *asset.tags])
                 try:
@@ -327,14 +332,15 @@ class OpenAEVGitHub(CollectorDaemon):  # type: ignore[misc]
                         f"Upserted {asset.name} ({asset.external_reference})"
                     )
                 except Exception as err:
-                    # Not seen: never end-dated in this run either, the owner is not complete.
-                    result.complete_owners.discard(asset.owner.lower())
+                    # Listed but not written: never acted on as removed in this run. Its owner's
+                    # listing still completed, so the owner's archived or removed assets are.
+                    failed.add(normalized(asset.external_reference))
                     self.logger.error(f"Failed to upsert {asset.name}: {err}")
             if seen or (self.end_date_removed and result.complete_owners):
                 known_assets = self._known_assets()
                 self._restore_seen(known_assets, seen)
                 if self.end_date_removed and result.complete_owners:
-                    self._end_date_removed(known_assets, seen, result)
+                    self._end_date_removed(known_assets, seen, result, failed)
             self.logger.info("GitHub collection completed")
         except Exception as err:
             self.logger.error(f"Error during GitHub collection: {err}")
