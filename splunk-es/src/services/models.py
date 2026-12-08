@@ -96,8 +96,7 @@ class LoggingEvent(BaseModel):
     sourcetype: Optional[str] = Field(None, description="Splunk sourcetype")
     cd: Optional[str] = Field(
         None,
-        description="Splunk event address (_cd): with the index, it names one "
-        "event, like an event ID",
+        description="Splunk event address (_cd)",
     )
     raw: str = Field(..., description="Raw event text (Splunk _raw)")
 
