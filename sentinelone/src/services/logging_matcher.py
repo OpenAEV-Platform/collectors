@@ -52,8 +52,8 @@ def match_logging_events(
     """Find every event that records the inject, the strongest first.
 
     SentinelOne already filtered the events, but the check is done again here:
-    to know which signal matched, and to keep only events inside the search
-    window and with an exact IP.
+    to know which signal matched, and to keep only events inside the exact
+    inject window and with an exact IP.
 
     The matches are sorted by signal (marker, then source IP, then target IP),
     so the strongest evidence comes first even when it happened later. Among
@@ -75,9 +75,9 @@ def match_logging_events(
     matches: list[Match] = []
     outside_window = 0
     for event in events:
-        # The search window, rounded to whole seconds like the trace link, so
-        # that the traces count the same events as the console shows.
-        if not query.start <= event.event_time <= query.end:
+        # The exact inject window, not the search one: the search is rounded
+        # to whole seconds, and its extra part is outside the inject.
+        if not query.inject_start <= event.event_time <= query.inject_end:
             outside_window += 1
             continue
         match_type = _strongest_signal(event, markers, source_ips, target_ips)

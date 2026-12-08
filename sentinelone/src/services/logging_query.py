@@ -45,7 +45,7 @@ class LoggingQuery:
             second, as SentinelOne searches whole seconds.
         end: End of the search, UTC: the inject end rounded up to the second.
         inject_start: Exact start of the inject, UTC, to the microsecond. The
-            matcher uses ``start`` instead, like the trace link.
+            matcher only accepts events from here, not from ``start``.
         inject_end: Exact end of the inject, UTC, to the microsecond.
 
     """
@@ -144,7 +144,8 @@ def build_logging_query(
         # lose the end of the inject.
         start=_to_second(start, round_up=False),
         end=_to_second(end, round_up=True),
-        # The exact window, to the microsecond.
+        # The exact window, kept apart so that the extra part of the search
+        # is never taken as evidence.
         inject_start=_to_microsecond(start),
         inject_end=_to_microsecond(end),
     )

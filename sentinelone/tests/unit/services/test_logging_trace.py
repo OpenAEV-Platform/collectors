@@ -1,5 +1,6 @@
 """Tests for the Logging trace builder and the trace payload."""
 
+import re
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
@@ -119,12 +120,40 @@ def test_trace_name_says_what_happened(fields, expected):
 
 
 def test_trace_name_without_type_machine_or_id():
-    """Missing event fields still give a readable name; the time names the event."""
+    """Missing event fields still give a readable name; a fingerprint names the event."""
     trace = _build(_match())
 
-    assert trace.inject_expectation_trace_alert_name == (  # noqa: S101
-        "Unknown event on unknown machine at 2026-11-24T08:30:15.900Z"
+    assert re.fullmatch(  # noqa: S101
+        r"Unknown event on unknown machine \(event [0-9a-f]{12}\)",
+        trace.inject_expectation_trace_alert_name,
     )
+
+
+def test_id_less_events_with_the_same_details_and_time_get_distinct_names():
+    """Same time, link and displayed details: only the parent process differs."""
+    first = _build(_match(endpoint_name="meereen", src_parent_process_name="a.exe"))
+    second = _build(_match(endpoint_name="meereen", src_parent_process_name="b.exe"))
+    first_again = _build(
+        _match(endpoint_name="meereen", src_parent_process_name="a.exe")
+    )
+
+    assert first.inject_expectation_trace_alert_link == (  # noqa: S101
+        second.inject_expectation_trace_alert_link
+    )
+    assert first.inject_expectation_trace_alert_name != (  # noqa: S101
+        second.inject_expectation_trace_alert_name
+    )
+    # Stable: a trace sent again is still recognized as the same one.
+    assert first.inject_expectation_trace_alert_name == (  # noqa: S101
+        first_again.inject_expectation_trace_alert_name
+    )
+
+
+def test_event_with_an_id_has_no_fingerprint_in_its_name():
+    """Its own link already keeps it apart: the name stays short."""
+    trace = _build(_match(endpoint_name="meereen", event_id="01JABC"))
+
+    assert "(event" not in trace.inject_expectation_trace_alert_name  # noqa: S101
 
 
 def test_two_events_of_the_same_kind_get_different_links():

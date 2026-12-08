@@ -6,6 +6,7 @@ which machine, and how to open the event in the SentinelOne console.
 It never carries raw event content.
 """
 
+import hashlib
 import logging
 from datetime import datetime, timezone
 from urllib.parse import quote, urlencode
@@ -86,8 +87,9 @@ def _trace_name(event: LoggingEvent) -> str:
 
     The platform keeps a single trace per expectation, source, name and link.
     An event with an ID has its own link, so its name can repeat. An event
-    without an ID links to the whole Logging search, so its name ends with
-    the event time to the millisecond, to keep one trace per event.
+    without an ID links to the whole Logging search, so its name ends with a
+    fingerprint of the event, to keep one trace per event even when two
+    events share the same details and time.
 
     Args:
         event: The matching event.
@@ -116,8 +118,10 @@ def _trace_name(event: LoggingEvent) -> str:
         if any(details):
             name += ": " + " ".join(detail for detail in details if detail)
     if not event.event_id:
-        event_time = event.event_time.astimezone(timezone.utc)
-        name += f" at {event_time.isoformat(timespec='milliseconds').replace('+00:00', 'Z')}"
+        # A hash of the event's fields: two events stay apart, and the same
+        # event always gets the same name.
+        fingerprint = hashlib.sha256(repr(event).encode("utf-8")).hexdigest()[:12]
+        name += f" (event {fingerprint})"
     return name
 
 
