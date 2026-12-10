@@ -8,7 +8,7 @@ It never carries raw event content.
 
 import logging
 from datetime import datetime, timezone
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from ..collector.models import ExpectationTrace
 from .exception import SentinelOneDataConversionError
@@ -61,19 +61,15 @@ def build_logging_trace(
             "Logging search"
         )
     try:
+        link = _search_link(base_url, query, event, self_hosted)
         trace = ExpectationTrace(
             inject_expectation_trace_expectation=expectation_id,
             inject_expectation_trace_source_id=collector_id,
             inject_expectation_trace_alert_name=_trace_name(event),
-            inject_expectation_trace_alert_link=_search_link(
-                base_url, query, event, self_hosted
-            ),
+            inject_expectation_trace_alert_link=link,
             inject_expectation_trace_date=_utc_date(event.event_time),
             inject_expectation_trace_match_type=match.match_type,
-            # The platform reads the event ID here, not from the link.
-            inject_expectation_trace_metadata=(
-                {"event_id": event.event_id} if event.event_id else None
-            ),
+            inject_expectation_trace_metadata=_metadata(event, link),
         )
     # ValueError covers the model checks (e.g. an empty ID or link).
     except ValueError as e:
@@ -86,6 +82,22 @@ def build_logging_trace(
         f"{match.match_type.value} at {trace.inject_expectation_trace_date}"
     )
     return trace
+
+
+def _metadata(event: LoggingEvent, link: str) -> dict[str, str] | None:
+    """Give the platform the event ID and the console host, not only the link.
+
+    Args:
+        event: The matching event.
+        link: The trace link.
+
+    Returns:
+        The event ID and the console host of the link, when known; None when
+        neither is known.
+
+    """
+    metadata = {"event_id": event.event_id, "host": urlsplit(link).netloc}
+    return {key: value for key, value in metadata.items() if value} or None
 
 
 def _trace_name(event: LoggingEvent) -> str:
