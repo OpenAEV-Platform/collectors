@@ -1,6 +1,6 @@
 """Tests for the Logging trace builder and the trace payload."""
 
-import re
+import logging
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
@@ -120,40 +120,37 @@ def test_trace_name_says_what_happened(fields, expected):
 
 
 def test_trace_name_without_type_machine_or_id():
-    """Missing event fields still give a readable name; a fingerprint names the event."""
+    """Missing event fields still give a readable name."""
     trace = _build(_match())
 
-    assert re.fullmatch(  # noqa: S101
-        r"Unknown event on unknown machine \(event [0-9a-f]{12}\)",
-        trace.inject_expectation_trace_alert_name,
+    assert trace.inject_expectation_trace_alert_name == (  # noqa: S101
+        "Unknown event on unknown machine"
     )
 
 
-def test_id_less_events_with_the_same_details_and_time_get_distinct_names():
-    """Same time, link and displayed details: only the parent process differs."""
-    first = _build(_match(endpoint_name="meereen", src_parent_process_name="a.exe"))
-    second = _build(_match(endpoint_name="meereen", src_parent_process_name="b.exe"))
-    first_again = _build(
-        _match(endpoint_name="meereen", src_parent_process_name="a.exe")
-    )
+def test_event_without_an_id_is_logged_as_an_error(caplog):  # type: ignore
+    """SentinelOne gives every event an ID: a missing one is reported."""
+    # Act
+    with caplog.at_level(logging.ERROR):
+        trace = _build(_match(endpoint_name="meereen"))
 
-    assert first.inject_expectation_trace_alert_link == (  # noqa: S101
-        second.inject_expectation_trace_alert_link
+    # Assert
+    assert trace.inject_expectation_trace_alert_name == (  # noqa: S101
+        "Unknown event on meereen"
     )
-    assert first.inject_expectation_trace_alert_name != (  # noqa: S101
-        second.inject_expectation_trace_alert_name
-    )
-    # Stable: a trace sent again is still recognized as the same one.
-    assert first.inject_expectation_trace_alert_name == (  # noqa: S101
-        first_again.inject_expectation_trace_alert_name
+    assert (  # noqa: S101
+        "Event without an ID for expectation expectation-1" in caplog.text
     )
 
 
-def test_event_with_an_id_has_no_fingerprint_in_its_name():
-    """Its own link already keeps it apart: the name stays short."""
-    trace = _build(_match(endpoint_name="meereen", event_id="01JABC"))
+def test_event_with_an_id_is_not_logged_as_an_error(caplog):  # type: ignore
+    """An event with an ID is the normal case: nothing is reported."""
+    # Act
+    with caplog.at_level(logging.ERROR):
+        _build(_match(endpoint_name="meereen", event_id="01JABC"))
 
-    assert "(event" not in trace.inject_expectation_trace_alert_name  # noqa: S101
+    # Assert
+    assert "Event without an ID" not in caplog.text  # noqa: S101
 
 
 def test_two_events_of_the_same_kind_get_different_links():

@@ -6,7 +6,6 @@ which machine, and how to open the event in the SentinelOne console.
 It never carries raw event content.
 """
 
-import hashlib
 import logging
 from datetime import datetime, timezone
 from urllib.parse import quote, urlencode
@@ -53,6 +52,14 @@ def build_logging_trace(
 
     """
     event = match.event
+    if not event.event_id:
+        # SentinelOne gives every event an ID, so a missing one is unexpected.
+        # The trace is still sent, but it links to the whole Logging search.
+        logging.getLogger(__name__).error(
+            f"{LOG_PREFIX} Event without an ID for expectation {expectation_id} "
+            f"at {_utc_date(event.event_time)}: its trace links to the whole "
+            "Logging search"
+        )
     try:
         trace = ExpectationTrace(
             inject_expectation_trace_expectation=expectation_id,
@@ -63,6 +70,10 @@ def build_logging_trace(
             ),
             inject_expectation_trace_date=_utc_date(event.event_time),
             inject_expectation_trace_match_type=match.match_type,
+            # The platform reads the event ID here, not from the link.
+            inject_expectation_trace_metadata=(
+                {"event_id": event.event_id} if event.event_id else None
+            ),
         )
     # ValueError covers the model checks (e.g. an empty ID or link).
     except ValueError as e:
@@ -110,11 +121,6 @@ def _trace_name(event: LoggingEvent) -> str:
         ]
         if any(details):
             name += ": " + " ".join(detail for detail in details if detail)
-    if not event.event_id:
-        # A hash of the event's fields: two events stay apart, and the same
-        # event always gets the same name.
-        fingerprint = hashlib.sha256(repr(event).encode("utf-8")).hexdigest()[:12]
-        name += f" (event {fingerprint})"
     return name
 
 

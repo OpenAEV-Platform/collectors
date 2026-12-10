@@ -268,8 +268,7 @@ Good to know:
 - **Each trace links to its own event.** The link is the Logging search plus `event.id = '<id>'`, on the inject
   window: the console shows only that event, and the filter still shows the search that found it. The trace name says
   what happened, for example `IP Connect on meereen: 10.66.30.12 → 5.135.76.6`. An event without an ID links to the
-  Logging search alone, and its name ends with a short fingerprint of the event (a hash of the fields the collector reads), so it still
-  gets its own trace in OpenAEV.
+  Logging search alone, and the collector logs an error: SentinelOne gives every event an ID, so this is not expected.
 - **The trace link opens the console's current account or site.** Select the account or site that holds the endpoint
   in the console first, otherwise the search shows no event.
 - **Detection is never blocked.** The Logging pass runs after the Detection pass and starts no new search after one
