@@ -55,9 +55,15 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             ${{ matrix.collector }}
+            scripts
 
       - uses: docker/setup-buildx-action@v4
         if: ${{ hashFiles(format('{0}/Dockerfile', matrix.collector)) != '' }}
+
+      - name: Wait for the pinned pyoaev on PyPI
+        if: ${{ github.ref_type == 'tag' && hashFiles(format('{0}/Dockerfile', matrix.collector)) != '' }}
+        working-directory: ${{ matrix.collector }}
+        run: bash ../scripts/wait_pyoaev.sh
 
       - uses: docker/build-push-action@v6
         if: ${{ hashFiles(format('{0}/Dockerfile', matrix.collector)) != '' }}
