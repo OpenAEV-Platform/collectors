@@ -46,6 +46,7 @@ UPSERTED = "upserted"
 SKIPPED_NOT_USER = "skipped_not_user"
 SKIPPED_NO_MAIL = "skipped_no_mail"
 SKIPPED_EXTERNAL = "skipped_external"
+FAILED = "failed"
 
 
 class OpenAEVMicrosoftEntra(CollectorDaemon):
@@ -85,9 +86,9 @@ class OpenAEVMicrosoftEntra(CollectorDaemon):
     def _upsert_member(self, member, openaev_team):
         """Upsert one group member as an OpenAEV user of the team.
 
-        Returns the member's outcome (UPSERTED or a SKIPPED_* reason), counted
-        per run so a run that filtered every member can be told from one that
-        aborted.
+        Returns the member's outcome (UPSERTED, FAILED or a SKIPPED_* reason),
+        counted per run so a run that filtered every member can be told from
+        one that aborted.
         """
         # Skip non-user objects (like Device objects)
         if (
@@ -154,7 +155,15 @@ class OpenAEVMicrosoftEntra(CollectorDaemon):
         if tag_ids:
             user["user_tags"] = tag_ids
 
-        openaev_user = self.api.user.upsert(user)
+        # A refusal concerns this member only: the run goes on with the others.
+        try:
+            openaev_user = self.api.user.upsert(user)
+        except Exception as error:
+            self.logger.warning(
+                f"Failed to upsert the Entra user {getattr(member, 'id', None)}: "
+                f"{error}"
+            )
+            return FAILED
         if getattr(self, "create_identities", False):
             self._upsert_identity(
                 getattr(member, "id", None),
@@ -359,13 +368,14 @@ class OpenAEVMicrosoftEntra(CollectorDaemon):
         self.logger.info(
             "Microsoft Entra run done: "
             f"{totals['groups']} group(s), "
-            f"{totals[UPSERTED]} member(s) upserted, skipped: "
+            f"{totals[UPSERTED]} member(s) upserted, "
+            f"{totals[FAILED]} failed, skipped: "
             f"{totals[SKIPPED_NO_MAIL]} without mail, "
             f"{totals[SKIPPED_EXTERNAL]} external, "
             f"{totals[SKIPPED_NOT_USER]} not a user "
             "(direct members only, nested groups are not expanded)"
         )
-        if totals[SKIPPED_NO_MAIL] and not totals[UPSERTED]:
+        if totals[SKIPPED_NO_MAIL] and not totals[UPSERTED] and not totals[FAILED]:
             self.logger.warning(
                 f"Microsoft Entra: all {totals[SKIPPED_NO_MAIL]} user member(s) "
                 "came back without mail, so no player was imported. Check that "
