@@ -1,6 +1,6 @@
 """Tests for the Splunk ES Logging trace builder and the trace match type."""
 
-import hashlib
+import logging
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -139,36 +139,27 @@ class TestLoggingTraceBuilder:
             "XmlWinEventLog on ws-01 (index=wineventlog)"
         )
 
-    def test_name_has_a_raw_event_fingerprint_when_the_event_has_no_address(self):
-        # Without _cd every trace has the same link: the fingerprint tells
-        # them apart, without carrying the raw content.
-        trace = _build(_match(index="wineventlog"))
+    def test_event_without_address_is_logged_as_a_warning(self, caplog):
+        # Without _cd the trace links to the whole search: the admin is told
+        # to keep _cd in the search template.
+        with caplog.at_level(logging.WARNING):
+            trace = _build(_match(index="wineventlog"))
 
-        fingerprint = hashlib.sha256(RAW.encode("utf-8")).hexdigest()[:12]
         assert trace.inject_expectation_trace_alert_name == (
-            f"XmlWinEventLog on ws-01 (index=wineventlog) (event {fingerprint})"
+            "XmlWinEventLog on ws-01 (index=wineventlog)"
         )
+        assert trace.inject_expectation_trace_metadata is None
+        assert "Event without an address (_cd)" in caplog.text
 
-    def test_events_at_the_same_time_without_address_get_distinct_names(self):
-        # Same time, host, sourcetype and index: only the raw text differs.
+    def test_event_with_address_sends_it_as_metadata(self, caplog):
         match = _match()
-        first = match.event.model_copy(update={"raw": "action=allowed src=10.0.0.5"})
-        second = match.event.model_copy(update={"raw": "action=denied src=10.0.0.5"})
+        event = match.event.model_copy(update={"cd": "12:3456"})
 
-        first_trace = _build(Match(match_type=match.match_type, event=first))
-        second_trace = _build(Match(match_type=match.match_type, event=second))
-        first_again = _build(Match(match_type=match.match_type, event=first))
+        with caplog.at_level(logging.WARNING):
+            trace = _build(Match(match_type=match.match_type, event=event))
 
-        assert first_trace.inject_expectation_trace_alert_link == (
-            second_trace.inject_expectation_trace_alert_link
-        )
-        assert first_trace.inject_expectation_trace_alert_name != (
-            second_trace.inject_expectation_trace_alert_name
-        )
-        # Stable: a trace sent again is still recognized as the same one.
-        assert first_trace.inject_expectation_trace_alert_name == (
-            first_again.inject_expectation_trace_alert_name
-        )
+        assert trace.inject_expectation_trace_metadata == {"event_id": "12:3456"}
+        assert "Event without an address" not in caplog.text
 
     def test_name_without_sourcetype_or_host(self):
         match = _match()

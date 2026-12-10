@@ -137,6 +137,8 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
     logging_max_traces: int = Field(
         alias="SPLUNKES_LOGGING_MAX_TRACES",
         default=50,
+        ge=1,
+        le=MAX_LOGGING_TRACES,
         description="Most traces sent for one LOGGING expectation (1 to "
         f"{MAX_LOGGING_TRACES}). Every matching event becomes a trace, the "
         "strongest first (marker, then source IP, then target IP); the "
@@ -211,17 +213,6 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
             raise ValueError(
                 "SPLUNKES_LOGGING_MAX_INTERVAL must be a positive duration of at "
                 f"most PT1H, got {value}"
-            )
-        return value
-
-    @field_validator("logging_max_traces")
-    @classmethod
-    def _check_logging_max_traces(cls, value: int) -> int:
-        """Keep the number of Logging traces per expectation in its range."""
-        if not 1 <= value <= MAX_LOGGING_TRACES:
-            raise ValueError(
-                "SPLUNKES_LOGGING_MAX_TRACES must be a whole number from 1 to "
-                f"{MAX_LOGGING_TRACES}, got {value}"
             )
         return value
 

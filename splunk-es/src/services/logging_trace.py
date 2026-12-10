@@ -6,7 +6,6 @@ it was logged, and how to open the event in Splunk Web; it never carries raw
 log content.
 """
 
-import hashlib
 import logging
 import math
 from datetime import datetime, timezone
@@ -60,6 +59,15 @@ class LoggingTraceBuilder:
                 empty ID, event time out of range).
 
         """
+        if not match.event.cd:
+            # Splunk gives every event an address (_cd); a search template that
+            # drops it is the usual cause. The trace is still sent, but it
+            # links to the whole Logging search.
+            self.logger.warning(
+                f"{LOG_PREFIX} Event without an address (_cd) for expectation "
+                f"{expectation_id}: keep _cd in the Logging search template so "
+                "that each trace links to its own event"
+            )
         try:
             trace = ExpectationTrace(
                 inject_expectation_trace_expectation=expectation_id,
@@ -77,6 +85,10 @@ class LoggingTraceBuilder:
                 ),
                 inject_expectation_trace_date=self._utc_date(match.event.event_epoch),
                 inject_expectation_trace_match_type=match.match_type,
+                # The platform reads the event address here, not from the link.
+                inject_expectation_trace_metadata=(
+                    {"event_id": match.event.cd} if match.event.cd else None
+                ),
             )
         # ValueError covers pydantic validation and NaN; OverflowError and
         # OSError an event time out of the platform's range.
@@ -100,18 +112,13 @@ class LoggingTraceBuilder:
             event: The matching event.
 
         Returns:
-            The sourcetype, host and index of the event, plus the fingerprint
-            when the event has no address.
+            The sourcetype, host and index of the event.
 
         """
-        name = (
+        return (
             f"{event.sourcetype or 'Log event'} "
             f"on {event.host or 'unknown host'} (index={event.index})"
         )
-        if not event.cd:
-            fingerprint = hashlib.sha256(event.raw.encode("utf-8")).hexdigest()[:12]
-            name += f" (event {fingerprint})"
-        return name
 
     @staticmethod
     def _event_search(query: LoggingQuery, event: LoggingEvent) -> str:
