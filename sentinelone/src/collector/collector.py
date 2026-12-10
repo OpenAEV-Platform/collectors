@@ -223,7 +223,8 @@ class Collector(CollectorDaemon):  # type: ignore[misc]
         )
         self.logger.info(
             f"{LOG_PREFIX} Logging expectations enabled: search backend {backend}, "
-            f"max interval {self.config_instance.sentinelone.logging_max_interval}"
+            f"max interval {self.config_instance.sentinelone.logging_max_interval}, "
+            f"max traces {self.config_instance.sentinelone.logging_max_traces}"
         )
 
     def _create_logging_manager(self) -> LoggingManager:
@@ -258,6 +259,7 @@ class Collector(CollectorDaemon):  # type: ignore[misc]
             ),
             period=self.config_instance.collector.period,  # type: ignore[arg-type]
             max_interval=self.config_instance.sentinelone.logging_max_interval,
+            max_traces=self.config_instance.sentinelone.logging_max_traces,
             on_suspend=self._withdraw_logging,
         )
 

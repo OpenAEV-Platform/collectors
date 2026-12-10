@@ -29,6 +29,7 @@ def test_logging_is_disabled_by_default(required_env):  # type: ignore
     # Assert
     assert config.logging_enabled is False  # noqa: S101
     assert config.logging_max_interval == timedelta(minutes=15)  # noqa: S101
+    assert config.logging_max_traces == 50  # noqa: S101
 
 
 def test_logging_enabled_with_deep_visibility_search_is_kept(
@@ -217,3 +218,66 @@ def test_invalid_logging_flag_fails_with_the_other_logging_errors(
     message = str(error.value)
     assert "SENTINELONE_LOGGING_ENABLED" in message  # noqa: S101
     assert "SENTINELONE_LOGGING_MAX_INTERVAL" in message  # noqa: S101
+
+
+@pytest.mark.parametrize("value", [None, "", "   "], ids=["unset", "empty", "blank"])
+def test_logging_max_traces_defaults_to_50(monkeypatch, required_env, value):  # type: ignore
+    """An unset or blank Logging max traces is 50."""
+    # Arrange
+    if value is not None:
+        monkeypatch.setenv("SENTINELONE_LOGGING_MAX_TRACES", value)
+
+    # Act
+    config = _ConfigLoaderSentinelOne()
+
+    # Assert
+    assert config.logging_max_traces == 50  # noqa: S101
+
+
+@pytest.mark.parametrize(("value", "expected"), [("1", 1), ("1000", 1000)])
+def test_logging_max_traces_is_kept_from_1_to_1000(
+    monkeypatch, required_env, logging_on, value, expected
+):  # type: ignore
+    """A Logging max traces from 1 to 1000 is loaded as given."""
+    # Arrange
+    monkeypatch.setenv("SENTINELONE_LOGGING_MAX_TRACES", value)
+
+    # Act
+    config = _ConfigLoaderSentinelOne()
+
+    # Assert
+    assert config.logging_max_traces == expected  # noqa: S101
+
+
+@pytest.mark.parametrize(
+    "value", ["0", "1001", "many"], ids=["zero", "over-1000", "not-a-number"]
+)
+def test_invalid_logging_max_traces_fails_when_logging_is_enabled(
+    monkeypatch, required_env, logging_on, value
+):  # type: ignore
+    """Logging on: an invalid max traces stops the collector."""
+    # Arrange
+    monkeypatch.setenv("SENTINELONE_LOGGING_MAX_TRACES", value)
+
+    # Act / Assert
+    with pytest.raises(ValidationError, match="SENTINELONE_LOGGING_MAX_TRACES"):
+        _ConfigLoaderSentinelOne()
+
+
+def test_invalid_logging_max_traces_is_ignored_when_logging_is_disabled(
+    monkeypatch, required_env, caplog
+):  # type: ignore
+    """Logging off: an invalid max traces never stops the collector."""
+    # Arrange
+    monkeypatch.setenv("SENTINELONE_LOGGING_MAX_TRACES", "0")
+
+    # Act
+    with caplog.at_level(logging.WARNING):
+        config = _ConfigLoaderSentinelOne()
+
+    # Assert
+    assert config.logging_max_traces == 50  # noqa: S101
+    assert (  # noqa: S101
+        "SENTINELONE_LOGGING_MAX_TRACES is invalid but "
+        "SENTINELONE_LOGGING_ENABLED is not true"
+    ) in caplog.text
