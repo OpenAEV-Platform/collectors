@@ -148,7 +148,9 @@ class TestLoggingTraceBuilder:
         assert trace.inject_expectation_trace_alert_name == (
             "XmlWinEventLog on ws-01 (index=wineventlog)"
         )
-        assert trace.inject_expectation_trace_metadata is None
+        assert trace.inject_expectation_trace_metadata == {
+            "host": "test-splunk.example.com:8000"
+        }
         assert "Event without an address (_cd)" in caplog.text
 
     def test_event_with_address_sends_it_as_metadata(self, caplog):
@@ -158,7 +160,10 @@ class TestLoggingTraceBuilder:
         with caplog.at_level(logging.WARNING):
             trace = _build(Match(match_type=match.match_type, event=event))
 
-        assert trace.inject_expectation_trace_metadata == {"event_id": "12:3456"}
+        assert trace.inject_expectation_trace_metadata == {
+            "event_id": "12:3456",
+            "host": "test-splunk.example.com:8000",
+        }
         assert "Event without an address" not in caplog.text
 
     def test_name_without_sourcetype_or_host(self):
@@ -188,7 +193,10 @@ class TestLoggingTraceBuilder:
     def test_payload_carries_no_raw_event_content(self):
         api_dict = _build().to_api_dict()
 
-        assert set(api_dict) == DETECTION_KEYS | {"inject_expectation_trace_match_type"}
+        assert set(api_dict) == DETECTION_KEYS | {
+            "inject_expectation_trace_match_type",
+            "inject_expectation_trace_metadata",
+        }
         for value in api_dict.values():
             assert "SECRET-RAW-CONTENT" not in value
 

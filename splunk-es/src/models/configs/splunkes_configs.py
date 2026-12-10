@@ -137,7 +137,7 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
     logging_max_traces: int = Field(
         alias="SPLUNKES_LOGGING_MAX_TRACES",
         default=50,
-        ge=1,
+        gt=0,
         le=MAX_LOGGING_TRACES,
         description="Most traces sent for one LOGGING expectation (1 to "
         f"{MAX_LOGGING_TRACES}). Every matching event becomes a trace, the "

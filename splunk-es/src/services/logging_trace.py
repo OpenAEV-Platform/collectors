@@ -9,6 +9,7 @@ log content.
 import logging
 import math
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from ..collector.models import ExpectationTrace
 from ..models.configs.config_loader import ConfigLoader
@@ -69,26 +70,24 @@ class LoggingTraceBuilder:
                 "that each trace links to its own event"
             )
         try:
+            # The window is also in the SPL; repeating it in the link keeps
+            # the right range if the SPL ever loses it. Splunk's latest is
+            # exclusive, the window's is not.
+            link = build_search_url(
+                str(self.config.splunk_es.base_url),
+                self._event_search(query, match.event),
+                web_base_url=self.config.splunk_es.web_base_url,
+                earliest=query.earliest,
+                latest=query.latest + 1,
+            )
             trace = ExpectationTrace(
                 inject_expectation_trace_expectation=expectation_id,
                 inject_expectation_trace_source_id=collector_id,
                 inject_expectation_trace_alert_name=self._name(match.event),
-                # The window is also in the SPL; repeating it in the link keeps
-                # the right range if the SPL ever loses it. Splunk's latest is
-                # exclusive, the window's is not.
-                inject_expectation_trace_alert_link=build_search_url(
-                    str(self.config.splunk_es.base_url),
-                    self._event_search(query, match.event),
-                    web_base_url=self.config.splunk_es.web_base_url,
-                    earliest=query.earliest,
-                    latest=query.latest + 1,
-                ),
+                inject_expectation_trace_alert_link=link,
                 inject_expectation_trace_date=self._utc_date(match.event.event_epoch),
                 inject_expectation_trace_match_type=match.match_type,
-                # The platform reads the event address here, not from the link.
-                inject_expectation_trace_metadata=(
-                    {"event_id": match.event.cd} if match.event.cd else None
-                ),
+                inject_expectation_trace_metadata=self._metadata(match.event, link),
             )
         # ValueError covers pydantic validation and NaN; OverflowError and
         # OSError an event time out of the platform's range.
@@ -102,6 +101,22 @@ class LoggingTraceBuilder:
             f"{match.match_type.value} at {trace.inject_expectation_trace_date}"
         )
         return trace
+
+    @staticmethod
+    def _metadata(event: LoggingEvent, link: str) -> dict[str, str] | None:
+        """Give the platform the event address and the Splunk host.
+
+        Args:
+            event: The matching event.
+            link: The trace link.
+
+        Returns:
+            The event address (``_cd``) and the Splunk Web host of the link,
+            when known; None when neither is known.
+
+        """
+        metadata = {"event_id": event.cd, "host": urlsplit(link).netloc}
+        return {key: value for key, value in metadata.items() if value} or None
 
     @staticmethod
     def _name(event: LoggingEvent) -> str:
