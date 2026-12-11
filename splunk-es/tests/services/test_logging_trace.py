@@ -1,6 +1,5 @@
 """Tests for the Splunk ES Logging trace builder and the trace match type."""
 
-import logging
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -139,11 +138,11 @@ class TestLoggingTraceBuilder:
             "XmlWinEventLog on ws-01 (index=wineventlog)"
         )
 
-    def test_event_without_address_is_logged_as_a_warning(self, caplog):
+    def test_event_without_address_is_logged_as_a_warning(self, mock_logging):
         # Without _cd the trace links to the whole search: the admin is told
-        # to keep _cd in the search template.
-        with caplog.at_level(logging.WARNING):
-            trace = _build(_match(index="wineventlog"))
+        # to keep _cd in the search template. The conftest mocks named
+        # loggers, so the warning is read from that mock, not from caplog.
+        trace = _build(_match(index="wineventlog"))
 
         assert trace.inject_expectation_trace_alert_name == (
             "XmlWinEventLog on ws-01 (index=wineventlog)"
@@ -151,20 +150,21 @@ class TestLoggingTraceBuilder:
         assert trace.inject_expectation_trace_metadata == {
             "host": "test-splunk.example.com:8000"
         }
-        assert "Event without an address (_cd)" in caplog.text
+        warning = mock_logging.return_value.warning
+        warning.assert_called_once()
+        assert "Event without an address (_cd)" in warning.call_args.args[0]
 
-    def test_event_with_address_sends_it_as_metadata(self, caplog):
+    def test_event_with_address_sends_it_as_metadata(self, mock_logging):
         match = _match()
         event = match.event.model_copy(update={"cd": "12:3456"})
 
-        with caplog.at_level(logging.WARNING):
-            trace = _build(Match(match_type=match.match_type, event=event))
+        trace = _build(Match(match_type=match.match_type, event=event))
 
         assert trace.inject_expectation_trace_metadata == {
             "event_id": "12:3456",
             "host": "test-splunk.example.com:8000",
         }
-        assert "Event without an address" not in caplog.text
+        mock_logging.return_value.warning.assert_not_called()
 
     def test_name_without_sourcetype_or_host(self):
         match = _match()
