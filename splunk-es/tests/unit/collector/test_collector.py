@@ -301,6 +301,7 @@ class TestCollectorLogging(unittest.TestCase):
             trace_builder=MagicMock(),
             period=timedelta(minutes=1),
             max_interval=timedelta(minutes=15),
+            max_traces=50,
             on_suspend=collector._withdraw_logging,
         )
         collector.expectation_manager = MagicMock()

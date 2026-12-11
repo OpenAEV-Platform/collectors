@@ -37,6 +37,13 @@ class ExpectationTrace(BaseModel):
             "target_ip); unset for the other expectation types"
         ),
     )
+    inject_expectation_trace_metadata: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "Details about the event behind the trace, such as its event_id, "
+            "so the platform does not read them from the link"
+        ),
+    )
 
     @field_validator("inject_expectation_trace_expectation")
     @classmethod
@@ -133,16 +140,17 @@ class ExpectationTrace(BaseModel):
             raise ValueError("Trace date cannot be empty")
         return v.strip()
 
-    def to_api_dict(self) -> dict[str, str]:
+    def to_api_dict(self) -> dict[str, str | dict[str, str]]:
         """Convert the model to a dictionary suitable for API submission.
 
         This method ensures all values are strings as expected by the API,
         replacing the manual sanitization logic in the expectation manager.
 
         Returns:
-            Dict with all values converted to strings. The match type is
-            only included when set, so traces of the other expectation types
-            keep their payload.
+            Dict with all values converted to strings, except the metadata,
+            which stays a dict. The match type and the metadata are only
+            included when set, so traces of the other expectation types keep
+            their payload.
 
         """
         # JSON mode sends the match type as its value ("marker"), not as the
@@ -150,9 +158,13 @@ class ExpectationTrace(BaseModel):
         data = self.model_dump(mode="json")
         if data["inject_expectation_trace_match_type"] is None:
             del data["inject_expectation_trace_match_type"]
-        return {
+        metadata = data.pop("inject_expectation_trace_metadata")
+        api_dict: dict[str, str | dict[str, str]] = {
             key: str(value) if value is not None else "" for key, value in data.items()
         }
+        if metadata:
+            api_dict["inject_expectation_trace_metadata"] = metadata
+        return api_dict
 
 
 class ExpectationResult(BaseModel):
