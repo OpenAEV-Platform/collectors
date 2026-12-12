@@ -40,6 +40,11 @@ MAX_DEVICE_DRILLDOWN_WINDOW = timedelta(hours=6)
 MAX_DEVICE_DRILLDOWN_ROWS = 500
 DEVICE_DRILLDOWN_COLUMN = "ImplantName"
 DEVICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,128}$")
+# Alert ids are GUIDs in Graph; anything else never reaches a hunting query.
+ALERT_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,128}$")
+# detectionSource of an alert raised by Defender Antivirus (collectors#754).
+ANTIVIRUS_DETECTION_SOURCE = "antivirus"
+BLOCKED_ROW_COLUMNS = ("FileName", "ProcessCommandLine")
 
 
 class DrilldownError(Exception):
@@ -302,6 +307,41 @@ class DefenderDataFetcher:
             f" | take {MAX_DEVICE_DRILLDOWN_ROWS}"
         )
 
+    @classmethod
+    def needs_blocked_drilldown(cls, alert: Alert) -> bool:
+        """Whether the alert needs its blocked evidences read through hunting.
+
+        Defender Antivirus raises an alert whose Graph process and file evidences
+        can carry only the detected copy of the block: the blocked row stays in
+        the hunting tables (collectors#754). Only such an alert is read, and only
+        while none of its own evidences says it was prevented, so an alert that
+        already proves the prevention costs no lookup.
+        """
+        if alert.detection_source != ANTIVIRUS_DETECTION_SOURCE:
+            return False
+        if not alert.evidence or alert.has_prevented_evidence():
+            return False
+        return True
+
+    @staticmethod
+    def build_blocked_hunting_query(alert: Alert) -> str | None:
+        """KQL reading the blocked process and file rows of one alert.
+
+        Returns None for an alert id that is not a plain Graph id, so a foreign
+        value never reaches the query.
+        """
+        if not ALERT_ID_PATTERN.match(alert.id):
+            return None
+        return (
+            "AlertEvidence"
+            f' | where AlertId == "{alert.id}"'
+            ' | where EntityType in ("Process", "File")'
+            " | extend DetectionStatus ="
+            " tostring(parse_json(AdditionalFields).DetectionStatus)"
+            ' | where DetectionStatus in~ ("Blocked", "Prevented")'
+            f" | project {' , '.join(BLOCKED_ROW_COLUMNS)}"
+        )
+
     @staticmethod
     def build_hunting_query(process: processEvidence) -> str | None:
         """KQL reading the ancestry of one process on its device, in a bounded window.
@@ -354,6 +394,54 @@ class DefenderDataFetcher:
                     "InitiatingProcessParentFileName",
                 )
                 implants_only = False
+            elif self.needs_blocked_drilldown(alert):
+                # antivirus alerts whose Graph copy lost the block (collectors#754)
+                query = self.build_blocked_hunting_query(alert)
+                if query is None:
+                    continue
+                blocked_rows = cache.get(query)
+                if blocked_rows is None:
+                    if len(cache) >= MAX_DRILLDOWNS_PER_FETCH:
+                        logger.info(
+                            f"{LOG_PREFIX} Drill-down cap of "
+                            f"{MAX_DRILLDOWNS_PER_FETCH} lookups reached for this fetch"
+                        )
+                        return
+                    blocked_rows = self._run_hunting_query(query)
+                    if blocked_rows is None:
+                        return
+                    cache[query] = blocked_rows
+                blocked = [
+                    processEvidence(
+                        **{
+                            "@odata.type": (
+                                "#microsoft.graph.security.processEvidence"
+                            ),
+                            "detectionStatus": "blocked",
+                            **(
+                                {"processCommandLine": row["ProcessCommandLine"]}
+                                if isinstance(row.get("ProcessCommandLine"), str)
+                                and row["ProcessCommandLine"]
+                                else {}
+                            ),
+                            **(
+                                {"imageFile": {"fileName": row["FileName"]}}
+                                if isinstance(row.get("FileName"), str)
+                                and row["FileName"]
+                                else {}
+                            ),
+                        }
+                    )
+                    for row in blocked_rows
+                    if (row.get("FileName") or row.get("ProcessCommandLine"))
+                ]
+                if blocked:
+                    alert.hunting_blocked_evidences = blocked
+                    logger.info(
+                        f"{LOG_PREFIX} Blocked drill-down on alert id={alert.id}: "
+                        f"{len(blocked)} blocked evidence(s) read from hunting"
+                    )
+                continue
             elif self.needs_device_drilldown(alert):
                 # custom-detection alerts: device evidence only (collectors#737)
                 queries = [
