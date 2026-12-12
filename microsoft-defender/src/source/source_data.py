@@ -46,6 +46,11 @@ class Alert(BaseModel):
     raw: dict[str, Any] = Field(default_factory=dict)
     # ancestor process names read through the hunting drill-down (collectors#611)
     drilldown_process_names: list[str] = Field(default_factory=list, exclude=True)
+    # process evidences Defender blocked while Graph served the alert's own copy
+    # as detected, read back through advanced hunting (collectors#754)
+    hunting_blocked_evidences: list[processEvidence] = Field(
+        default_factory=list, exclude=True
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -77,6 +82,16 @@ class Alert(BaseModel):
     def process_evidences(self) -> list[processEvidence]:
         """The process evidences of the alert."""
         return [el for el in self.evidence if isinstance(el, processEvidence)]
+
+    @property
+    def detection_source(self) -> str:
+        """The alert's detection source, lower-cased (Graph's detectionSource)."""
+        source = self.raw.get("detectionSource") if self.raw else None
+        return str(source).lower() if source else ""
+
+    def has_prevented_evidence(self) -> bool:
+        """Whether one of the alert's own evidences says Defender stopped it."""
+        return any(el.is_prevented() for el in self.evidence)
 
     def device_ids(self) -> list[str]:
         """Distinct Defender device ids of the alert's device evidences, in order."""
@@ -184,7 +199,9 @@ class Alert(BaseModel):
         """
         by_key = self._process_index()
         prevented: list[defaultdict[SignatureTypes, set[str]]] = []
-        for el in self.evidence:
+        # the hunting drill-down contributes its blocked rows as evidence of
+        # their own, so the one-evidence rule of #675 still holds (collectors#754)
+        for el in [*self.evidence, *self.hunting_blocked_evidences]:
             if not el.is_prevented():
                 continue
             data: defaultdict[SignatureTypes, set[str]] = defaultdict(set)
