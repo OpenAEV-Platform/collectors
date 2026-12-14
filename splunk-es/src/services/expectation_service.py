@@ -537,6 +537,7 @@ class SplunkESExpectationService:
                 return {
                     "is_valid": True,
                     "matching_data": [matched_item],
+                    "matched_alert_row": alert._raw,
                     "total_data_found": len(splunk_es_data),
                 }
 
@@ -575,6 +576,7 @@ class SplunkESExpectationService:
                     result = {
                         "is_valid": True,
                         "matching_data": [matched_item],
+                        "matched_alert_row": alert._raw,
                         "total_data_found": len(splunk_es_data),
                     }
 
@@ -713,6 +715,7 @@ class SplunkESExpectationService:
             is_valid=result_dict.get("is_valid", False),
             expectation=expectation,
             matched_alerts=result_dict.get("matching_data"),
+            matched_alert_row=result_dict.get("matched_alert_row"),
             error_message=result_dict.get("error"),
         )
 

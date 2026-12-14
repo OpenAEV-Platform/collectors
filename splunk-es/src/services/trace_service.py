@@ -17,9 +17,15 @@ from ..collector.models import ExpectationResult, ExpectationTrace
 from ..models.configs.config_loader import ConfigLoader
 from .client_api import SplunkESClientAPI
 from .exception import SplunkESDataConversionError, SplunkESValidationError
+from .utils.epoch import to_epoch, to_epoch_ceil
 from .utils.search_url import build_search_url
+from .utils.spl import spl_string
 
 LOG_PREFIX = "[SplunkESTraceService]"
+
+# Fields of a notable or risk event that hold the name of the rule that raised
+# it, most specific first ("source" is the rule name on these indexes only).
+RULE_NAME_FIELDS = ("search_name", "rule_name", "signature", "source")
 
 
 class SplunkESTraceService:
@@ -170,10 +176,15 @@ class SplunkESTraceService:
                 f"{LOG_PREFIX} Processing matching data with {len(matching_data)} fields"
             )
 
-            alert_name = self._determine_alert_name(matching_data)
+            alert_row = result.matched_alert_row or {}
+            alert_name = self._rule_name(alert_row) or self._determine_alert_name(
+                matching_data
+            )
 
             self.logger.debug(f"{LOG_PREFIX} Building trace URL from matching data...")
-            trace_link = self._build_trace_url_from_expectation(result.expectation)
+            trace_link = self._build_trace_url_from_expectation(
+                result.expectation, alert_row
+            )
             self.logger.debug(f"{LOG_PREFIX} Generated trace link: {trace_link}")
 
             trace_date = datetime.utcnow().replace(microsecond=0)
@@ -237,16 +248,90 @@ class SplunkESTraceService:
             )
             return "Splunk ES Detection Alert"
 
+    @staticmethod
+    def _rule_name(alert_row: dict[str, Any]) -> str | None:
+        """Name the trace after the rule that raised the matched alert.
+
+        Args:
+            alert_row: Splunk result row of the matched alert.
+
+        Returns:
+            The first non-empty rule name field of the row (the first value
+            of a multivalue field), or None when the row has none.
+
+        """
+        for field in RULE_NAME_FIELDS:
+            value = alert_row.get(field)
+            if isinstance(value, list):
+                value = next((item for item in value if item), None)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return None
+
+    @staticmethod
+    def _extend_to_alert(end_date: str | None, alert_row: dict[str, Any]) -> int:
+        """Seconds to add to the search end so that the link covers the alert.
+
+        A notable or risk event is written when its rule runs, minutes after
+        the inject ended: the collector found it on a retry that extended the
+        search end, so the link extends it as far.
+
+        Args:
+            end_date: End date of the inject, from its signatures.
+            alert_row: Splunk result row of the matched alert.
+
+        Returns:
+            The extension, 0 when the alert lies before the end date or when
+            either time is unknown. Splunk's latest is exclusive, hence +1.
+
+        """
+        end_epoch = to_epoch(end_date)
+        alert_epoch = to_epoch_ceil(alert_row.get("_time"))
+        if end_epoch is None or alert_epoch is None:
+            return 0
+        return max(0, alert_epoch + 1 - end_epoch)
+
+    @staticmethod
+    def _implant_filter(
+        expectation: DetectionExpectation | PreventionExpectation,
+        alert_row: dict[str, Any],
+    ) -> str:
+        """Filter the link on the implant name that matched, when Splunk can.
+
+        Args:
+            expectation: The expectation, for its implant name signatures.
+            alert_row: Splunk result row of the matched alert.
+
+        Returns:
+            A ``| search "<implant name>"`` clause when the row's ``_raw``
+            holds an implant name signature, so that Splunk Web shows the
+            matched alert only; an empty string otherwise (the term filter
+            searches ``_raw``, and a row without it would match nothing).
+
+        """
+        raw = alert_row.get("_raw")
+        if not isinstance(raw, str):
+            return ""
+        for sig in expectation.inject_expectation_signatures or []:
+            if sig.type.value == "parent_process_name" and sig.value in raw:
+                return f" | search {spl_string(sig.value)}"
+        return ""
+
     def _build_trace_url_from_expectation(
-        self, expectation: DetectionExpectation | PreventionExpectation
+        self,
+        expectation: DetectionExpectation | PreventionExpectation,
+        alert_row: dict[str, Any] | None = None,
     ) -> str:
         """Build trace URL by reusing client_api query building logic.
 
         Args:
             expectation: The expectation object with signatures.
+            alert_row: Splunk result row of the matched alert. When given, the
+                search end is extended to cover the alert and the search is
+                filtered on the implant name that matched.
 
         Returns:
-            URL string for the trace using the exact same query as client_api.
+            URL string for the trace using the same query as client_api.
 
         Raises:
             SplunkESDataConversionError: If URL building fails.
@@ -263,8 +348,12 @@ class SplunkESTraceService:
             for sig in expectation.inject_expectation_signatures:
                 search_signatures.append({"type": sig.type.value, "value": sig.value})
 
+            alert_row = alert_row or {}
             search_criteria = self.client_api._build_search_criteria(search_signatures)
-            spl_query = self.client_api._build_spl_query(search_criteria, 0)
+            spl_query = self.client_api._build_spl_query(
+                search_criteria,
+                self._extend_to_alert(search_criteria.end_date, alert_row),
+            ) + self._implant_filter(expectation, alert_row)
 
             url = build_search_url(
                 str(self.config.splunk_es.base_url),

@@ -182,6 +182,8 @@ class TestSplunkESExpectationServiceEssential:
             service.converter._alert_data(alerts[0])
         ]  # noqa: S101
         assert result["total_data_found"] == 1  # noqa: S101
+        # The row of the matched alert is kept to name and link the trace.
+        assert result["matched_alert_row"] == raw_row  # noqa: S101
 
     def test_match_no_data_raises_exception(self):
         """Test matching with no data raises NoAlertsFound exception.
@@ -265,6 +267,7 @@ class TestSplunkESExpectationServiceEssential:
         assert result["is_valid"] is True  # noqa: S101
         assert len(result["matching_data"]) == 1  # noqa: S101
         assert result["total_data_found"] == 1  # noqa: S101
+        assert result["matched_alert_row"] == raw_row  # noqa: S101
 
     def test_match_email_signatures_against_raw(self):
         """Test matching email-injector signatures against a raw event line.
