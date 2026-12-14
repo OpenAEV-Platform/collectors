@@ -66,9 +66,10 @@ class ConfigLoaderSentinelOneFactory(ModelFactory[_ConfigLoaderSentinelOne]):
         os.environ["SENTINELONE_API_KEY"] = "test-sentinelone-api-key"
         os.environ["SENTINELONE_BASE_URL"] = "https://test-sentinelone.example.com"
         # Random values would enable Logging without raw-event search, or break
-        # the at-most-one-hour rule of the Logging max interval.
+        # the ranges of the Logging max interval and max traces.
         kwargs.setdefault("logging_enabled", False)
         kwargs.setdefault("logging_max_interval", timedelta(minutes=15))
+        kwargs.setdefault("logging_max_traces", 50)
         return super().build(**kwargs)
 
 
