@@ -389,6 +389,37 @@ def test_logging_max_interval_out_of_bounds_is_rejected(
         _ConfigLoaderSplunkES()
 
 
+@pytest.mark.parametrize("value", [None, "", "   "], ids=["unset", "empty", "blank"])
+def test_logging_max_traces_defaults_to_50(
+    monkeypatch, required_env, value
+):  # type: ignore
+    """An unset or blank Logging max traces is 50."""
+    # Arrange
+    if value is not None:
+        monkeypatch.setenv("SPLUNKES_LOGGING_MAX_TRACES", value)
+
+    # Act
+    config = _ConfigLoaderSplunkES()
+
+    # Assert
+    assert config.logging_max_traces == 50  # noqa: S101
+
+
+@pytest.mark.parametrize("value", ["1", "1000"], ids=["one", "maximum"])
+def test_logging_max_traces_is_kept_from_1_to_1000(
+    monkeypatch, required_env, logging_on, value
+):  # type: ignore
+    """A Logging max traces from 1 to 1000 is loaded as given."""
+    # Arrange
+    monkeypatch.setenv("SPLUNKES_LOGGING_MAX_TRACES", value)
+
+    # Act
+    config = _ConfigLoaderSplunkES()
+
+    # Assert
+    assert config.logging_max_traces == int(value)  # noqa: S101
+
+
 INVALID_LOGGING_SETTINGS = [
     (
         "SPLUNKES_LOGGING_MAX_INTERVAL",
@@ -402,10 +433,16 @@ INVALID_LOGGING_SETTINGS = [
         "logging_max_interval",
         timedelta(minutes=15),
     ),
+    ("SPLUNKES_LOGGING_MAX_TRACES", "0", "logging_max_traces", 50),
+    ("SPLUNKES_LOGGING_MAX_TRACES", "1001", "logging_max_traces", 50),
+    ("SPLUNKES_LOGGING_MAX_TRACES", "many", "logging_max_traces", 50),
 ]
 INVALID_LOGGING_IDS = [
     "interval-bound",
     "interval-type",
+    "traces-zero",
+    "traces-over-maximum",
+    "traces-type",
 ]
 
 

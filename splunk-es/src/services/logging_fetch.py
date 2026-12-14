@@ -134,6 +134,7 @@ def _parse_row(row: Any) -> LoggingEvent | None:
         index=index,
         host=_optional_text(row.get("host")),
         sourcetype=_optional_text(row.get("sourcetype")),
+        cd=_optional_text(row.get("_cd")),
         raw=raw,
     )
 

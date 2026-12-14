@@ -192,6 +192,9 @@ class ConfigLoader(ConfigBaseSettings):
                 "splunk_es_logging_max_interval": {
                     "data": self.splunk_es.logging_max_interval
                 },
+                "splunk_es_logging_max_traces": {
+                    "data": self.splunk_es.logging_max_traces
+                },
             },
             config_base_model=self,
         )
