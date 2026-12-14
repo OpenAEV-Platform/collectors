@@ -86,6 +86,22 @@ DEFAULT_QUERY_TEMPLATE = (
     "OR process.command_line:({implant_names}))"
 )
 
+# Former built-in queries. The OpenAEV catalog prefills ELASTIC_QUERY_TEMPLATE
+# with DEFAULT_QUERY_TEMPLATE, and every instance keeps the copy it was created
+# with. When DEFAULT_QUERY_TEMPLATE changes, add its previous text here: an
+# instance that still stores it then runs the new built-in query, even when the
+# former text uses a placeholder this version rejects.
+LEGACY_DEFAULT_QUERY_TEMPLATES: tuple[str, ...] = ()
+
+# The built-in template the OpenAEV catalog prefills, with its former texts. The
+# catalog shows the built-in query so that users can read it and adapt it to
+# their field names; the catalog contract check
+# (.github/scripts/check_catalog_contract.py) reads this mapping and fails when
+# the catalog prefills anything else.
+CATALOG_TEMPLATE_DEFAULTS = {
+    "ELASTIC_QUERY_TEMPLATE": (DEFAULT_QUERY_TEMPLATE, LEGACY_DEFAULT_QUERY_TEMPLATES),
+}
+
 # Placeholders the query template may reference.
 ALLOWED_PLACEHOLDERS = {
     "alerts_index",
@@ -194,13 +210,22 @@ class ElasticClientAPI:
             )
 
         configured_template = self.config.elastic.query_template
-        if configured_template:
+        if configured_template and " ".join(configured_template.split()) in {
+            " ".join(legacy.split()) for legacy in LEGACY_DEFAULT_QUERY_TEMPLATES
+        }:
+            self.logger.warning(
+                f"{LOG_PREFIX} The configured query template is a former built-in "
+                "default this version no longer uses: using the current built-in "
+                "default query template instead"
+            )
+            self.query_template = DEFAULT_QUERY_TEMPLATE
+        elif configured_template:
             self._validate_template_placeholders(configured_template)
             self.query_template = configured_template
             if " ".join(configured_template.split()) == " ".join(
                 DEFAULT_QUERY_TEMPLATE.split()
             ):
-                # The built-in query copied as is (e.g. from the docs): report it as such.
+                # The catalog prefills the built-in query: report it as such.
                 self.logger.info(
                     f"{LOG_PREFIX} Using the built-in default query template"
                 )

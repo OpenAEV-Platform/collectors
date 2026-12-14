@@ -35,6 +35,7 @@ from .logging_fetch import (
     parse_logging_rows,
 )
 from .logging_query import (
+    LEGACY_LOGGING_QUERY_TEMPLATES,
     LOGGING_QUERY_TEMPLATE,
     LOGGING_TEMPLATE_PLACEHOLDERS,
     LoggingQuery,
@@ -75,9 +76,10 @@ ALLOWED_PLACEHOLDERS = {
 }
 
 # Defaults the OpenAEV catalog used to prefill, stored as-is on deployed
-# instances. Their {process_conditions} / {implant_urls} / {implant_names}
-# placeholders were dropped in #489 (implant matching moved to the regex
-# engine), so they would now fail validation: run the built-in query instead.
+# instances: they run the built-in query instead. The first two use the
+# {process_conditions} / {implant_urls} / {implant_names} placeholders dropped
+# in #489 (implant matching moved to the regex engine), so they would now fail
+# validation. When DEFAULT_QUERY_TEMPLATE changes, add its previous text here.
 LEGACY_DEFAULT_QUERY_TEMPLATES = (
     "index={alerts_index} "
     "(src_ip IN ({source_ips}) OR src IN ({source_ips}) OR source_ip IN ({source_ips}) OR client_ip IN ({source_ips})) "
@@ -99,6 +101,19 @@ LEGACY_DEFAULT_QUERY_TEMPLATES = (
     "destination_ip, server_ip, signature, rule_name, event_type, severity, "
     "url_path, url, path, query, process_name, parent_process_name, _raw | sort -_time",
 )
+
+# The built-in templates the OpenAEV catalog prefills, by setting, with their
+# former texts. The catalog shows the built-in query so that users can read it
+# and adapt it to their field names; the catalog contract check
+# (.github/scripts/check_catalog_contract.py) reads this mapping and fails when
+# the catalog prefills anything else.
+CATALOG_TEMPLATE_DEFAULTS = {
+    "SPLUNKES_QUERY_TEMPLATE": (DEFAULT_QUERY_TEMPLATE, LEGACY_DEFAULT_QUERY_TEMPLATES),
+    "SPLUNKES_LOGGING_QUERY_TEMPLATE": (
+        LOGGING_QUERY_TEMPLATE,
+        LEGACY_LOGGING_QUERY_TEMPLATES,
+    ),
+}
 
 
 class _SafeFormatter(string.Formatter):
@@ -216,14 +231,31 @@ class SplunkESClientAPI:
         # Logging search template (SPLUNKES_LOGGING_QUERY_TEMPLATE): searches
         # the raw-event indexes for logs.
         self.logging_template = self.config.splunk_es.logging_query_template
-        if self.logging_template:
+        if self.logging_template and _normalize_whitespace(self.logging_template) in {
+            _normalize_whitespace(legacy) for legacy in LEGACY_LOGGING_QUERY_TEMPLATES
+        }:
+            self.logger.warning(
+                f"{LOG_PREFIX} The configured Logging search template is a former "
+                "built-in search this version no longer uses: using the current "
+                "built-in Logging search template instead"
+            )
+            self.logging_template = LOGGING_QUERY_TEMPLATE
+        elif self.logging_template:
             self._validate_template_placeholders(
                 self.logging_template, LOGGING_TEMPLATE_PLACEHOLDERS
             )
-            self.logger.info(
-                f"{LOG_PREFIX} Using a custom Logging search template from "
-                "configuration"
-            )
+            if _normalize_whitespace(self.logging_template) == _normalize_whitespace(
+                LOGGING_QUERY_TEMPLATE
+            ):
+                # The catalog prefills the built-in search: report it as such.
+                self.logger.info(
+                    f"{LOG_PREFIX} Using the built-in Logging search template"
+                )
+            else:
+                self.logger.info(
+                    f"{LOG_PREFIX} Using a custom Logging search template from "
+                    "configuration"
+                )
         else:
             self.logging_template = LOGGING_QUERY_TEMPLATE
             self.logger.info(
