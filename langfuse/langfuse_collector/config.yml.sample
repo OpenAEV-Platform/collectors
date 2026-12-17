@@ -1,0 +1,17 @@
+openaev:
+  url: 'http://localhost:3001'
+  token: 'ChangeMe'
+  # only required for multi-tenancy (Enterprise Edition), keep commented otherwise
+  # tenant_id: 'ChangeMe'
+
+collector:
+  id: 'ChangeMe'   # unique collector instance identifier (UUIDv4 recommended)
+  name: 'Langfuse'
+  platform: 'LLM_FIREWALL'   # security platform type registered in OpenAEV (EDR, XDR, SIEM, SOAR, NDR, ISPM, LLM_FIREWALL, AI_GATEWAY)
+  period: 'PT5M'   # scheduler loop = agent-hijacking expectation-matching cadence
+  log_level: 'error'
+  langfuse_host: 'ChangeMe'   # base URL of Langfuse (self-hosted v4 needs LANGFUSE_MIGRATION_V4_WRITE_MODE=dual)
+  langfuse_public_key: 'ChangeMe'   # Langfuse project public key (pk-lf-...)
+  langfuse_secret_key: 'ChangeMe'   # Langfuse project secret key (sk-lf-...)
+  validate_agent_hijacking: true   # validate AGENT_HIJACKING expectations of email injects from Langfuse traces
+  agent_hijacking_agent_ids: ''   # comma-separated Langfuse agent NAMES (AGENT observation name), not UUIDs (empty = all traces)

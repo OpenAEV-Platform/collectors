@@ -155,6 +155,20 @@ commands:
               " >> "${GENERATED_CONFIG}"
             done
 
+            # Branch build of the xtm-one collector, published under the branch name
+            # (see set_image_tag). It is not deployed and does not notify.
+            echo "
+                  - publish_docker_images:
+                      name: publish-branch-xtm-one
+                      collector_name: xtm-one
+                      requires:
+                        - build-xtm-one
+                      filters:
+                        branches:
+                          only:
+                            - hackathon-team-4
+            " >> "${GENERATED_CONFIG}"
+
             # Deploy testing after all collectors have been published.
             echo "
                   - deploy_testing:
@@ -378,15 +392,21 @@ commands:
           name: Set image tag
           working_directory: ~/openaev
           command: |
+            PUSH_OPENBAS="true"
             if [ -n "${CIRCLE_TAG}" ]; then
               IMAGETAG="${CIRCLE_TAG}"
             elif [ "${CIRCLE_BRANCH}" = "main" ]; then
               IMAGETAG="rolling"
+            elif [ "${CIRCLE_BRANCH}" = "hackathon-team-4" ]; then
+              # Branch build: only the openaev image, under the branch name
+              IMAGETAG="${CIRCLE_BRANCH}"
+              PUSH_OPENBAS="false"
             else
               echo "Tag supplied or branch is not 'main' (was: '${CIRCLE_BRANCH}')"
               exit 1
             fi
             echo "IMAGETAG=${IMAGETAG}" >> "${BASH_ENV}"
+            echo "PUSH_OPENBAS=${PUSH_OPENBAS}" >> "${BASH_ENV}"
             echo "Image tag: ${IMAGETAG}"
 
   set_latest_version:
@@ -482,10 +502,12 @@ commands:
             fi
 
             docker push openaev/collector-<< parameters.collector_name >>:${IMAGETAG}
-            docker push openbas/collector-${OPENBAS_COLLECTOR_NAME}:${IMAGETAG}
-
             docker push openaev/collector-<< parameters.collector_name >>:${IMAGETAG}-ubi9
-            docker push openbas/collector-${OPENBAS_COLLECTOR_NAME}:${IMAGETAG}-ubi9
+
+            if [ "${PUSH_OPENBAS}" = "true" ]; then
+              docker push openbas/collector-${OPENBAS_COLLECTOR_NAME}:${IMAGETAG}
+              docker push openbas/collector-${OPENBAS_COLLECTOR_NAME}:${IMAGETAG}-ubi9
+            fi
 
   push_latest_image:
     parameters:

@@ -199,3 +199,45 @@ def test_list_security_events_paginates_until_page_not_full():
 
     assert len(events) == 250
     assert client.session.get.call_count == 2
+
+
+def test_list_traces_sends_window_and_repeatable_agent_filter():
+    client = _build_client()
+    client.session = _mock_session({"items": [{"id": "t1"}, "oops"], "total": 1})
+
+    traces = client.list_traces(
+        date_from="2026-12-01T00:00:00+00:00", agent_ids=["agent-a", "agent-b"]
+    )
+
+    assert [t["id"] for t in traces] == ["t1"]
+    args, kwargs = client.session.get.call_args
+    assert args[0] == "https://xtm-one.example.test/api/v1/traces"
+    assert kwargs["params"]["date_from"] == "2026-12-01T00:00:00+00:00"
+    assert kwargs["params"]["agent_id"] == ["agent-a", "agent-b"]
+    assert kwargs["params"]["limit"] == 200
+
+
+def test_list_traces_paginates_until_page_not_full():
+    client = _build_client()
+    first_page = {"items": [{"id": str(i)} for i in range(200)], "total": 210}
+    second_page = {"items": [{"id": str(i)} for i in range(200, 210)], "total": 210}
+    client.session = _mock_paginated_session([first_page, second_page])
+
+    assert len(client.list_traces()) == 210
+    assert client.session.get.call_count == 2
+
+
+def test_list_trace_spans_and_span_payload_paths():
+    client = _build_client()
+    client.session = _mock_session({"items": [{"id": "s1", "type": "TOOL"}]})
+
+    assert client.list_trace_spans("t1") == [{"id": "s1", "type": "TOOL"}]
+    assert client.session.get.call_args[0][0] == (
+        "https://xtm-one.example.test/api/v1/traces/t1/spans"
+    )
+
+    client.session = _mock_session({"field": "output", "value": "full body"})
+    assert client.get_span_payload("t1", "s1") == "full body"
+    args, kwargs = client.session.get.call_args
+    assert args[0] == "https://xtm-one.example.test/api/v1/traces/t1/spans/s1/payload"
+    assert kwargs["params"] == {"field": "output"}

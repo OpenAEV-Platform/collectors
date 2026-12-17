@@ -1,0 +1,18 @@
+{
+  "title": "Langfuse",
+  "slug": "openaev_langfuse",
+  "description": "Validate OpenAEV AGENT_HIJACKING expectations by reading the agent traces of a Langfuse deployment.",
+  "short_description": "Validate agent hijacking from Langfuse traces",
+  "use_cases": ["AI security"],
+  "verified": true,
+  "last_verified_date": "",
+  "playbook_supported": false,
+  "max_confidence_level": 80,
+  "support_version": "",
+  "subscription_link": "https://langfuse.com/",
+  "source_code": "https://github.com/OpenAEV-Platform/collectors/tree/main/langfuse",
+  "manager_supported": true,
+  "container_version": "rolling",
+  "container_image": "openaev/collector-langfuse",
+  "container_type": "COLLECTOR"
+}

@@ -4,8 +4,10 @@ Reads the agents catalog (``GET /api/v1/agents``) and, optionally, the bare LLM
 models exposed by the OpenAI-compatible proxy (``GET /v1/models``) so the
 collector can mirror them as OpenAEV AI targets. It also reads the security
 audit log (``GET /api/v1/audit-logs``) to surface the "Prompt injection
-detected" events used to validate detection expectations. Only read operations
-are performed here; nothing is ever written back to XTM One.
+detected" events used to validate detection expectations, and the agent traces
+(``GET /api/v1/traces`` and their spans) used to validate agent hijacking
+expectations. Only read operations are performed here; nothing is ever written
+back to XTM One.
 """
 
 from urllib.parse import urlparse
@@ -19,6 +21,9 @@ SECURITY_ENTITY_TYPE = "security"
 # single busy window cannot make the collector fetch unbounded history.
 _AUDIT_PAGE_SIZE = 200
 _AUDIT_MAX_PAGES = 50
+# The traces endpoint also caps ``limit`` at 200.
+_TRACES_PAGE_SIZE = 200
+_TRACES_MAX_PAGES = 25
 
 
 class XtmOneClient:
@@ -163,3 +168,85 @@ class XtmOneClient:
             if total is not None and offset >= total:
                 break
         return events
+
+    def list_traces(
+        self, date_from: str | None = None, agent_ids: list[str] | None = None
+    ) -> list[dict]:
+        """Return the XTM One agent traces started since ``date_from``.
+
+        Pages through ``GET /api/v1/traces`` (newest first), optionally scoped to
+        a set of agent UUIDs (``agent_id`` is repeatable). Each item carries a
+        bounded preview of the trace ``input``/``output`` plus ``payload_meta``
+        naming the fields that were cut; the full values come from
+        :meth:`get_trace_payload`.
+
+        Reading traces requires the token to belong to an XTM One administrator
+        or to a user allowed to read the traces of the requested agents;
+        otherwise the request fails with a 403.
+        """
+        self._validate()
+        traces: list[dict] = []
+        offset = 0
+        for _ in range(_TRACES_MAX_PAGES):
+            params: dict = {
+                "limit": _TRACES_PAGE_SIZE,
+                "offset": offset,
+                "sort_by": "started_at",
+                "sort_dir": "desc",
+            }
+            if date_from:
+                params["date_from"] = date_from
+            if agent_ids:
+                params["agent_id"] = list(agent_ids)
+            data = self._get("/api/v1/traces", params=params)
+            items, total = self._items_and_total(data, "/api/v1/traces")
+            if items is None:
+                break
+            traces.extend(item for item in items if isinstance(item, dict))
+            offset += _TRACES_PAGE_SIZE
+            if len(items) < _TRACES_PAGE_SIZE:
+                break
+            if total is not None and offset >= total:
+                break
+        return traces
+
+    def list_trace_spans(self, trace_id: str) -> list[dict]:
+        """Return the spans of one trace (``GET /api/v1/traces/{id}/spans``).
+
+        Tool executions are spans of type ``TOOL`` named ``tool:<tool name>``,
+        whose input holds ``{"tool": ..., "arguments": "<json>"}``.
+        """
+        self._validate()
+        path = f"/api/v1/traces/{trace_id}/spans"
+        items, _ = self._items_and_total(self._get(path), path)
+        return [item for item in (items or []) if isinstance(item, dict)]
+
+    def get_trace_payload(self, trace_id: str, field: str = "input") -> object:
+        """Return one trace payload field in full (``input``, ``output`` or ``metadata``)."""
+        self._validate()
+        data = self._get(f"/api/v1/traces/{trace_id}/payload", params={"field": field})
+        return data.get("value") if isinstance(data, dict) else None
+
+    def get_span_payload(
+        self, trace_id: str, span_id: str, field: str = "output"
+    ) -> object:
+        """Return one span payload field in full (``input``, ``output`` or ``metadata``)."""
+        self._validate()
+        data = self._get(
+            f"/api/v1/traces/{trace_id}/spans/{span_id}/payload",
+            params={"field": field},
+        )
+        return data.get("value") if isinstance(data, dict) else None
+
+    def _items_and_total(self, data: object, path: str):
+        """Split a ``{"items": [...], "total": n}`` page; tolerate a bare list."""
+        if isinstance(data, dict):
+            return data.get("items", []), data.get("total")
+        if isinstance(data, list):
+            return data, None
+        if self.logger:
+            self.logger.warning(
+                f"Unexpected {path} payload type {type(data).__name__}; "
+                "expected an object with an 'items' key."
+            )
+        return None, None
