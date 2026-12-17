@@ -36,6 +36,10 @@ On each run it downloads the Atomic Red Team index and, for every atomic test, u
   OpenAEV security domains.
 - Descriptive tags (`source:atomic-red-team`, `technique:<id>`, `platform:<os>`, `executor:<name>`).
 
+The platforms come from Atomic Red Team, except that command prompt atomics, and PowerShell atomics whose command or
+cleanup uses a Windows-only construct (Windows path, environment variable, registry or `.exe`), are imported for Windows
+only. To correct a single atomic, maintainers add its id to `PLATFORM_OVERRIDES` in `openaev_atomic_red_team.py`.
+
 Payloads are imported as `COMMUNITY` source, `UNVERIFIED` status, `ALL_ARCHITECTURES`, with `PREVENTION` and `DETECTION`
 expectations. A short list of atomic tests that have already been curated into the official OpenAEV payload library is
 skipped to avoid duplicates. At the end of each run, payloads previously imported by this collector but no longer present

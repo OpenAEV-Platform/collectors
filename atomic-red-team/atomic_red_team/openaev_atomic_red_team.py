@@ -57,6 +57,20 @@ EXECUTORS = {
     "manual": "manual",
 }
 
+# Constructs that exist only on Windows. A PowerShell command that uses one cannot run on Linux or macOS.
+WINDOWS_ONLY_MARKERS = re.compile(
+    r"\$env:(TEMP|TMP|USERPROFILE|APPDATA|LOCALAPPDATA|SYSTEMROOT|WINDIR|PROGRAMDATA"
+    r"|PROGRAMFILES|PUBLIC|COMPUTERNAME|USERNAME|SYSTEMDRIVE)\b"
+    r"|\b[A-Z]:\\"
+    r"|\bHK(LM|CU|CR|U):"
+    r"|\bRegistry::"
+    r"|\.exe\b",
+    re.IGNORECASE,
+)
+
+# Atomic id -> the platforms to import it with, when the rule gets it wrong. Comment each entry with its reason.
+PLATFORM_OVERRIDES: dict[str, list[str]] = {}
+
 UNVERIFIED = "UNVERIFIED"
 
 VERIFIED = "VERIFIED"
@@ -70,6 +84,52 @@ def flatten_chain(matrix):
     if isinstance(matrix[0], list):
         return flatten_chain(matrix[0]) + flatten_chain(matrix[1:])
     return matrix[:1] + flatten_chain(matrix[1:])
+
+
+def upstream_platforms(atomic_test):
+    """Return the platforms Atomic Red Team lists for an atomic, mapped to OpenAEV platforms."""
+    return sorted(
+        dict.fromkeys(
+            flatten_chain(
+                [PLATFORMS[platform] for platform in atomic_test["supported_platforms"]]
+            )
+        )
+    )
+
+
+def uses_windows_only_construct(executor):
+    """Tell whether a PowerShell command, or its cleanup, uses a construct that exists only on Windows."""
+    if executor["name"] != "powershell":
+        return False
+    text = executor["command"] + "\n" + (executor.get("cleanup_command") or "")
+    return WINDOWS_ONLY_MARKERS.search(text) is not None
+
+
+def resolve_platforms(atomic_test, logger):
+    """Return the platforms to import an atomic with.
+
+    In order: its non-empty entry in PLATFORM_OVERRIDES, Windows for a command prompt atomic or a PowerShell
+    atomic using a Windows-only construct, else the upstream platforms.
+    """
+    atomic_id = atomic_test["auto_generated_guid"]
+    override = PLATFORM_OVERRIDES.get(atomic_id)
+    if override:
+        return sorted(override)
+    if override is not None:
+        logger.error(
+            f"Ignoring the empty platform override of atomic {atomic_id} {atomic_test['name']}"
+        )
+    executor = atomic_test["executor"]
+    if executor["name"] == "command_prompt" or uses_windows_only_construct(executor):
+        return ["Windows"]
+    return upstream_platforms(atomic_test)
+
+
+def _format_atomic_list(atomics):
+    return (
+        ", ".join(f"{atomic_id} {name}" for atomic_id, name in atomics.items())
+        or "none"
+    )
 
 
 def _normalize_path(path):
@@ -246,6 +306,9 @@ class OpenAEVAtomicRedTeam(CollectorDaemon):
         response = self.session.get(url=ATOMIC_RED_TEAM_INDEX)
         art_index = yaml.safe_load(response.text)
         payload_external_ids = []
+        # Atomic id -> name, logged once the sync ends.
+        powershell_not_windows_only = {}
+        restricted_to_windows = {}
         for kill_chain_phase in art_index:
             self.logger.info("Importing kill chain phase " + kill_chain_phase)
             for attack_pattern in art_index[kill_chain_phase]:
@@ -300,19 +363,20 @@ class OpenAEVAtomicRedTeam(CollectorDaemon):
                         and atomic_test["executor"]["command"] is not None
                     ):
                         self.logger.info("Importing atomic test " + atomic_test["name"])
-                        platforms = list(
-                            dict.fromkeys(
-                                flatten_chain(
-                                    [
-                                        PLATFORMS[platform]
-                                        for platform in atomic_test[
-                                            "supported_platforms"
-                                        ]
-                                    ]
-                                )
-                            )
-                        )
-                        platforms.sort()
+                        platforms = resolve_platforms(atomic_test, self.logger)
+                        atomic_id = atomic_test["auto_generated_guid"]
+                        executor = atomic_test["executor"]
+                        if executor["name"] == "powershell" and platforms != [
+                            "Windows"
+                        ]:
+                            powershell_not_windows_only[atomic_id] = atomic_test["name"]
+                        if (
+                            not PLATFORM_OVERRIDES.get(atomic_id)
+                            and uses_windows_only_construct(executor)
+                            and {"Linux", "MacOS"}
+                            & set(upstream_platforms(atomic_test))
+                        ):
+                            restricted_to_windows[atomic_id] = atomic_test["name"]
                         cleanup_command = atomic_test["executor"].get("cleanup_command")
                         cleanup_command = (
                             None if cleanup_command == "" else cleanup_command
@@ -418,6 +482,14 @@ class OpenAEVAtomicRedTeam(CollectorDaemon):
 
                         self.api.payload.upsert(payload)
                         payload_external_ids.append(payload["payload_external_id"])
+        self.logger.info(
+            "PowerShell payloads imported for a platform other than Windows: "
+            f"{_format_atomic_list(powershell_not_windows_only)}"
+        )
+        self.logger.info(
+            "Payloads restricted to Windows by a Windows-only construct: "
+            f"{_format_atomic_list(restricted_to_windows)}"
+        )
         self.api.payload.deprecate(
             {
                 "collector_id": self._configuration.get("collector_id"),
