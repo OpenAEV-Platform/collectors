@@ -18,7 +18,7 @@ from requests.adapters import HTTPAdapter
 from src.auth.ms_graph_auth_client import MSGraphAuthClient
 from src.collector.protocols.data_fetcher import FetchParamsHook
 from src.collector.types.collector import SourceConfig
-from src.source.models.evidences import processEvidence
+from src.source.models.evidences import fileEvidence, processEvidence
 from src.source.source_data import Alert
 from urllib3.util import Retry
 
@@ -44,7 +44,7 @@ DEVICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,128}$")
 ALERT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 # detectionSource of an alert raised by Defender Antivirus (collectors#754).
 ANTIVIRUS_DETECTION_SOURCE = "antivirus"
-BLOCKED_ROW_COLUMNS = ("FileName", "ProcessCommandLine")
+BLOCKED_ROW_COLUMNS = ("EntityType", "FileName", "ProcessCommandLine")
 
 
 class DrilldownError(Exception):
@@ -403,30 +403,53 @@ class DefenderDataFetcher:
                         if blocked_rows is None:
                             return
                         cache[query] = blocked_rows
-                    blocked = [
-                        processEvidence(
-                            **{
-                                "@odata.type": (
-                                    "#microsoft.graph.security.processEvidence"
-                                ),
-                                "detectionStatus": "blocked",
-                                **(
-                                    {"processCommandLine": row["ProcessCommandLine"]}
-                                    if isinstance(row.get("ProcessCommandLine"), str)
-                                    and row["ProcessCommandLine"]
-                                    else {}
-                                ),
-                                **(
-                                    {"imageFile": {"fileName": row["FileName"]}}
-                                    if isinstance(row.get("FileName"), str)
-                                    and row["FileName"]
-                                    else {}
-                                ),
-                            }
+                    blocked: list[processEvidence | fileEvidence] = []
+                    for row in blocked_rows:
+                        file_name = row.get("FileName")
+                        command_line = row.get("ProcessCommandLine")
+                        if not (
+                            (isinstance(file_name, str) and file_name)
+                            or (isinstance(command_line, str) and command_line)
+                        ):
+                            continue
+                        if (
+                            str(row.get("EntityType", "")).lower() == "file"
+                            and isinstance(file_name, str)
+                            and file_name
+                        ):
+                            blocked.append(
+                                fileEvidence(
+                                    **{
+                                        "@odata.type": (
+                                            "#microsoft.graph.security.fileEvidence"
+                                        ),
+                                        "detectionStatus": "blocked",
+                                        "fileDetails": {"fileName": file_name},
+                                    }
+                                )
+                            )
+                            continue
+                        blocked.append(
+                            processEvidence(
+                                **{
+                                    "@odata.type": (
+                                        "#microsoft.graph.security.processEvidence"
+                                    ),
+                                    "detectionStatus": "blocked",
+                                    **(
+                                        {"processCommandLine": command_line}
+                                        if isinstance(command_line, str)
+                                        and command_line
+                                        else {}
+                                    ),
+                                    **(
+                                        {"imageFile": {"fileName": file_name}}
+                                        if isinstance(file_name, str) and file_name
+                                        else {}
+                                    ),
+                                }
+                            )
                         )
-                        for row in blocked_rows
-                        if (row.get("FileName") or row.get("ProcessCommandLine"))
-                    ]
                     if blocked:
                         alert.hunting_blocked_evidences = blocked
                         logger.info(

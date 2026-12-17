@@ -5,7 +5,12 @@ from typing import Any, Literal
 from pydantic import AnyHttpUrl, BaseModel, Field, model_validator
 from pyoaev.signatures.types import SignatureTypes
 from src.collector.models.data import OAEVData, TraceData
-from src.source.models.evidences import Evidence, deviceEvidence, processEvidence
+from src.source.models.evidences import (
+    Evidence,
+    deviceEvidence,
+    fileEvidence,
+    processEvidence,
+)
 
 # bound of the walk up a process tree, against a malformed or cyclic evidence list
 MAX_PROCESS_CHAIN_DEPTH = 32
@@ -46,9 +51,9 @@ class Alert(BaseModel):
     raw: dict[str, Any] = Field(default_factory=dict)
     # ancestor process names read through the hunting drill-down (collectors#611)
     drilldown_process_names: list[str] = Field(default_factory=list, exclude=True)
-    # process evidences Defender blocked while Graph served the alert's own copy
-    # as detected, read back through advanced hunting (collectors#754)
-    hunting_blocked_evidences: list[processEvidence] = Field(
+    # process or file evidences Defender blocked while Graph served the alert's
+    # own copy as detected, read back through advanced hunting (collectors#754)
+    hunting_blocked_evidences: list[processEvidence | fileEvidence] = Field(
         default_factory=list, exclude=True
     )
 
@@ -200,14 +205,18 @@ class Alert(BaseModel):
         by_key = self._process_index()
         prevented: list[defaultdict[SignatureTypes, set[str]]] = []
         # the hunting drill-down contributes its blocked rows as evidence of
-        # their own, so the one-evidence rule of #675 still holds (collectors#754)
-        for el in [*self.evidence, *self.hunting_blocked_evidences]:
+        # their own, so the one-evidence rule of #675 still holds (collectors#754).
+        # Only the alert's own process evidences inherit chain or drill-down
+        # ancestors; a hunting row matches on its own file or command-line data.
+        evidence_sources = [(el, True) for el in self.evidence]
+        evidence_sources += [(el, False) for el in self.hunting_blocked_evidences]
+        for el, allow_ancestry in evidence_sources:
             if not el.is_prevented():
                 continue
             data: defaultdict[SignatureTypes, set[str]] = defaultdict(set)
             for key, value in el.extract_evidences().items():
                 data[key].update(value)
-            if isinstance(el, processEvidence):
+            if allow_ancestry and isinstance(el, processEvidence):
                 inherited = self._ancestor_names(el, by_key) | set(
                     self.drilldown_process_names
                 )

@@ -1,13 +1,13 @@
 """Collectors#754: a Defender Antivirus block read back through hunting."""
 
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import src.source.source_data as source_data
 from pyoaev.apis.inject_expectation.model.expectation import PreventionExpectation
 from pyoaev.signatures.types import SignatureTypes
 from src.source.data_fetcher import DefenderDataFetcher
-from src.source.models.evidences import processEvidence
+from src.source.models.evidences import fileEvidence, processEvidence
 from src.source.source_handler import DefenderSourceHandler
 
 IMPLANT = "oaev-implant-3f2a.exe"
@@ -100,6 +100,7 @@ class TestBlockedHuntingEvidence(unittest.TestCase):
 
         self.assertIn('AlertId == "3c1f4a52-0b7e-4f14-9f0e-1c0d8b6e7a11"', query)
         self.assertIn("DetectionStatus in~", query)
+        self.assertIn("EntityType", query)
         self.assertIn("ProcessCommandLine", query)
         self.assertIsNone(
             DefenderDataFetcher.build_blocked_hunting_query(
@@ -108,28 +109,46 @@ class TestBlockedHuntingEvidence(unittest.TestCase):
         )
 
 
-def _expected_prevention(implant=IMPLANT):
-    signature = MagicMock(
-        type=SignatureTypes.SIG_TYPE_PARENT_PROCESS_NAME, value=implant
-    )
+def _expected_prevention(
+    implant=IMPLANT,
+    signature_types=(SignatureTypes.SIG_TYPE_PARENT_PROCESS_NAME,),
+):
     return MagicMock(
-        spec=PreventionExpectation, inject_expectation_signatures=[signature]
+        spec=PreventionExpectation,
+        inject_expectation_signatures=[
+            MagicMock(type=signature_type, value=implant)
+            for signature_type in signature_types
+        ],
     )
 
 
-def _run_drilldown(alert, blocked_rows):
+def _run_drilldown(alert, blocked_rows, ancestry_rows=None):
+    """Run drill_down through the real hunting-response parser with fake HTTP."""
     fetcher = DefenderDataFetcher.__new__(DefenderDataFetcher)
     fetcher._drilldown_available = True
+    fetcher.auth_client = MagicMock()
+    fetcher.auth_client.get_access_token.return_value = "token"
+    fetcher.session = MagicMock()
+    fetcher._build_url = lambda path: f"https://example.test/{path}"
     queries = []
 
-    def fake(query):
+    def fake_post(url, headers=None, json=None):
+        query = json["Query"]
         queries.append(query)
+        response = MagicMock()
+        response.status_code = 200
+        response.raise_for_status.return_value = None
         if "AlertEvidence" in query:
-            return blocked_rows
-        return []
+            rows = blocked_rows
+        elif ancestry_rows is not None and "DeviceProcessEvents" in query:
+            rows = ancestry_rows
+        else:
+            rows = []
+        response.json.return_value = {"results": rows}
+        return response
 
-    with patch.object(DefenderDataFetcher, "_run_hunting_query", side_effect=fake):
-        fetcher.drill_down([alert])
+    fetcher.session.post.side_effect = fake_post
+    fetcher.drill_down([alert])
     return queries
 
 
@@ -166,7 +185,13 @@ class TestBlockedHuntingEndToEnd(unittest.TestCase):
         self.assertTrue(DefenderDataFetcher.needs_blocked_drilldown(alert))
         queries = _run_drilldown(
             alert,
-            [{"FileName": IMPLANT, "ProcessCommandLine": f"C:\\Temp\\{IMPLANT} -d"}],
+            [
+                {
+                    "EntityType": "Process",
+                    "FileName": IMPLANT,
+                    "ProcessCommandLine": f"C:\\Temp\\{IMPLANT} -d",
+                }
+            ],
         )
         self.assertTrue(any("AlertEvidence" in q for q in queries))
         self.assertTrue(any("DeviceProcessEvents" in q for q in queries))
@@ -177,10 +202,35 @@ class TestBlockedHuntingEndToEnd(unittest.TestCase):
         alert = self._alert_with_child_tool()
         _run_drilldown(
             alert,
-            [{"FileName": IMPLANT, "ProcessCommandLine": f"C:\\Temp\\{IMPLANT} -d"}],
+            [
+                {
+                    "EntityType": "Process",
+                    "FileName": IMPLANT,
+                    "ProcessCommandLine": f"C:\\Temp\\{IMPLANT} -d",
+                }
+            ],
         )
         result = DefenderSourceHandler.match_expectation_and_sourcedata(
             _expected_prevention(), alert
+        )
+        self.assertEqual(result, (True, True))
+
+    def test_end_to_end_blocked_file_row_is_prevented(self):
+        """A blocked File entity keeps its file-name signature."""
+        alert = self._alert_with_child_tool()
+        _run_drilldown(
+            alert,
+            [{"EntityType": "File", "FileName": IMPLANT, "ProcessCommandLine": None}],
+        )
+        self.assertIsInstance(alert.hunting_blocked_evidences[0], fileEvidence)
+        result = DefenderSourceHandler.match_expectation_and_sourcedata(
+            _expected_prevention(
+                signature_types=(
+                    SignatureTypes.SIG_TYPE_FILE_NAME,
+                    SignatureTypes.SIG_TYPE_PROCESS_NAME,
+                )
+            ),
+            alert,
         )
         self.assertEqual(result, (True, True))
 
@@ -200,8 +250,39 @@ class TestBlockedHuntingEndToEnd(unittest.TestCase):
         alert = self._alert_with_child_tool()
         _run_drilldown(
             alert,
-            [{"FileName": "unrelated.exe", "ProcessCommandLine": "C:\\unrelated.exe"}],
+            [
+                {
+                    "EntityType": "Process",
+                    "FileName": "unrelated.exe",
+                    "ProcessCommandLine": "C:\\unrelated.exe",
+                }
+            ],
         )
+        result = DefenderSourceHandler.match_expectation_and_sourcedata(
+            _expected_prevention(), alert
+        )
+        self.assertEqual(result, (False, False))
+
+    def test_blocked_hunting_row_does_not_inherit_alert_ancestry(self):
+        """An unrelated hunting row cannot borrow the drill-down implant name."""
+        alert = self._alert_with_child_tool()
+        _run_drilldown(
+            alert,
+            [
+                {
+                    "EntityType": "Process",
+                    "FileName": "unrelated.exe",
+                    "ProcessCommandLine": "C:\\unrelated.exe",
+                }
+            ],
+            ancestry_rows=[
+                {
+                    "InitiatingProcessFileName": IMPLANT,
+                    "InitiatingProcessParentFileName": "",
+                }
+            ],
+        )
+        self.assertIn(IMPLANT, alert.drilldown_process_names)
         result = DefenderSourceHandler.match_expectation_and_sourcedata(
             _expected_prevention(), alert
         )
