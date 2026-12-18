@@ -264,8 +264,9 @@ class OpenAEVTaniumThreatResponse(CollectorDaemon):
             )
         except requests.exceptions.HTTPError:
             return
+        # Without an alerts list nothing was checked: keep expectations pending
         if not isinstance(alerts, list):
-            alerts = []
+            return
         self.logger.info("Found " + str(len(alerts)) + " alerts (taking first 200)")
 
         # For each expectation, try to find the proper alert to assign a detection or prevention result

@@ -135,10 +135,7 @@ class TaniumApiHandler:
             raise ValueError("Query failed, permission denied")
         else:
             self.logger.error(
-                "Tanium query failed with status "
-                + str(r.status_code)
-                + ": "
-                + r.text
+                "Tanium query failed with status " + str(r.status_code) + ": " + r.text
             )
             if raise_http_errors:
                 r.raise_for_status()

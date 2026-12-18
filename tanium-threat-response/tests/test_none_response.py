@@ -119,8 +119,16 @@ def _collector(query_result):
 
 
 class NoneResponseTest(TestCase):
-    def test_missing_alerts_still_fails_expired_expectation(self):
+    def test_missing_alerts_leaves_expired_expectation_pending(self):
         collector, updates, traces = _collector(None)
+
+        collector._process_message()
+
+        self.assertEqual(updates, [])
+        self.assertEqual(traces, [])
+
+    def test_empty_alerts_fails_expired_expectation(self):
+        collector, updates, traces = _collector([])
 
         collector._process_message()
 
