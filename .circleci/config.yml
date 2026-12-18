@@ -294,6 +294,7 @@ commands:
           command: |
             if [ "${HAS_TESTS_FILES}" = "true" ]; then
               echo "Running poetry install for << parameters.collector_name >>"
+              bash ~/openaev/scripts/wait_pyoaev.sh
               poetry install --with test
             elif [ "${HAS_TESTS_DIRECTORY}" = "true" ]; then
               echo "WARNING: Tests directory exists but no test files were found for << parameters.collector_name >>"
@@ -350,8 +351,27 @@ commands:
             echo "Image tag: ${CIRCLE_SHA1}"
             echo "Build arguments: ${EXTRA}"
 
-            docker build --pull --progress=plain ${EXTRA} -t openaev/collector-<< parameters.collector_name >>:${CIRCLE_SHA1} .
-            docker build --pull --progress=plain -f Dockerfile_ubi9 ${EXTRA} -t openaev/collector-<< parameters.collector_name >>:${CIRCLE_SHA1}-ubi9 .
+            bash ~/openaev/scripts/wait_pyoaev.sh
+
+            # On a tag, the remote Docker engine reaches PyPI through other CDN
+            # nodes than this job, which can still miss a pyoaev just uploaded
+            ATTEMPTS=1
+            if [ -n "${CIRCLE_TAG}" ]; then
+              ATTEMPTS=3
+            fi
+            build() {
+              for attempt in $(seq 1 "${ATTEMPTS}"); do
+                docker build --pull --progress=plain "$@" && return 0
+                if [ "${attempt}" -lt "${ATTEMPTS}" ]; then
+                  echo "Build failed, trying again in 60s (attempt ${attempt} of ${ATTEMPTS})"
+                  sleep 60
+                fi
+              done
+              return 1
+            }
+
+            build ${EXTRA} -t openaev/collector-<< parameters.collector_name >>:${CIRCLE_SHA1} .
+            build -f Dockerfile_ubi9 ${EXTRA} -t openaev/collector-<< parameters.collector_name >>:${CIRCLE_SHA1}-ubi9 .
 
   save_image:
     parameters:
