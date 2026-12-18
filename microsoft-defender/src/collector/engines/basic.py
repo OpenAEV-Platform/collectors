@@ -257,24 +257,25 @@ class BasicCollectorEngine:
                         if breakflag:
                             break
 
+                # Only a match is written. An expectation without a match stays
+                # pending: its alerts can arrive after the retry window (scheduled
+                # detection rules), and the platform expiration closes it.
                 result = None
-                if matched or time_window_over(expectation, self.config.retry_window):
-                    decision = "matched" if matched else "final miss, retry window over"
+                if matched:
                     self.logger.info(
-                        f"{LOG_PREFIX} Expectation {expectation.inject_expectation_id}: "
-                        f"{decision}"
+                        f"{LOG_PREFIX} Expectation {expectation.inject_expectation_id}: matched"
                     )
                     # (8) create results from step 7 + tracedata (6)
                     result = ExpectationResult(
                         expectation_id=str(expectation.inject_expectation_id),
-                        is_valid=matched,
+                        is_valid=True,
                         expectation=expectation,
                         matched_alerts=traces,
                     )
                 else:
                     self.logger.info(
                         f"{LOG_PREFIX} Expectation {expectation.inject_expectation_id}: "
-                        f"no match yet, postponed to the next cycle"
+                        f"no match yet, left pending for the next cycle and the platform expiration"
                     )
             except Exception as err:
                 # An error is not a miss: no result is produced (collectors#723).
