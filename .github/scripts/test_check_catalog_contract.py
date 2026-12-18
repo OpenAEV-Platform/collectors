@@ -157,6 +157,129 @@ class CheckCollectorTest(unittest.TestCase):
         self.assertEqual(len(errors), 1)
 
 
+TEMPLATE_SETTINGS = SETTINGS + """\
+
+class _Search(BaseModel):
+    query_template: str = Field(alias="ACME_QUERY_TEMPLATE")
+"""
+
+BUILT_IN = "index={alerts_index} ip IN ({source_ips}) | table _time"
+FORMER = "index={alerts_index} url IN ({implant_urls}) | table _time"
+
+TEMPLATE_CLIENT = CLIENT + f"""\
+DEFAULT_QUERY_TEMPLATE = (
+    "index={{alerts_index}} "
+    "ip IN ({{source_ips}}) | table _time"
+)
+LEGACY_DEFAULT_QUERY_TEMPLATES = ({FORMER!r},)
+CATALOG_TEMPLATE_DEFAULTS = {{
+    "ACME_QUERY_TEMPLATE": (DEFAULT_QUERY_TEMPLATE, LEGACY_DEFAULT_QUERY_TEMPLATES),
+}}
+"""
+
+
+class TemplateDefaultsTest(unittest.TestCase):
+    """Rule 3: the catalog prefills each query template with the built-in one."""
+
+    def _check(self, properties: dict, client: str = TEMPLATE_CLIENT):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = CollectorTree(Path(tmp), settings=TEMPLATE_SETTINGS, client=client)
+            contracts = {c["slug"]: c for c in _catalog(properties)["contracts"]}
+            return contract.check_collector(tree.path, contracts)
+
+    def _template(self, **prop) -> dict:
+        return {"ACME_QUERY_TEMPLATE": {"type": "string", **prop}}
+
+    def test_built_in_template_prefilled_passes(self):
+        errors, notes = self._check(self._template(default=BUILT_IN))
+        self.assertEqual(errors, [])
+        self.assertIn("acme: OK (1 catalog settings)", notes)
+
+    def test_reflowed_built_in_template_passes(self):
+        reflowed = BUILT_IN.replace(" | ", "\n  | ")
+        errors, _ = self._check(self._template(default=reflowed))
+        self.assertEqual(errors, [])
+
+    def test_template_not_prefilled_is_an_error(self):
+        for prop in ({}, {"default": ""}, {"default": "  "}):
+            with self.subTest(prop=prop):
+                errors, _ = self._check(self._template(**prop))
+                self.assertEqual(len(errors), 1)
+                self.assertIn("does not prefill 'ACME_QUERY_TEMPLATE'", errors[0])
+                self.assertIn('"index={alerts_index} ip IN', errors[0])
+
+    def test_template_missing_from_the_catalog_is_an_error(self):
+        errors, _ = self._check({"ACME_API_KEY": {"type": "string"}})
+        self.assertEqual(len(errors), 1)
+        self.assertIn("'ACME_QUERY_TEMPLATE' is missing from the", errors[0])
+
+    def test_former_built_in_template_is_a_note(self):
+        errors, notes = self._check(self._template(default=FORMER))
+        self.assertEqual(errors, [])
+        self.assertTrue(any("former built-in template" in note for note in notes))
+
+    def test_drifted_template_is_an_error(self):
+        """A built-in changed without listing its previous text as a former one."""
+        drifted = "index={alerts_index} ip IN ({source_ips}) | table _time, host"
+        errors, _ = self._check(self._template(default=drifted))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("neither the collector's built-in template", errors[0])
+
+    def test_template_placeholders_are_not_checked_against_allowed(self):
+        """Rule 3 compares the whole text: rule 2's detection placeholders don't apply."""
+        client = CLIENT + (
+            'LOGGING = "search index IN ({indexes}) ({terms})"\n'
+            'CATALOG_TEMPLATE_DEFAULTS = {"ACME_QUERY_TEMPLATE": (LOGGING, ())}\n'
+        )
+        errors, _ = self._check(
+            self._template(default="search index IN ({indexes}) ({terms})"),
+            client=client,
+        )
+        self.assertEqual(errors, [])
+
+    def test_mapping_split_across_files_is_resolved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = CollectorTree(
+                Path(tmp),
+                settings=TEMPLATE_SETTINGS,
+                client=CLIENT
+                + "from .query import BUILT, OLD\n"
+                + 'CATALOG_TEMPLATE_DEFAULTS = {"ACME_QUERY_TEMPLATE": (BUILT, OLD)}\n',
+                query=f"BUILT = {BUILT_IN!r}\nOLD: tuple[str, ...] = ()\n",
+            )
+            contracts = {
+                c["slug"]: c
+                for c in _catalog(self._template(default=BUILT_IN))["contracts"]
+            }
+            errors, _ = contract.check_collector(tree.path, contracts)
+        self.assertEqual(errors, [])
+
+    def test_unreadable_mapping_is_an_error(self):
+        client = CLIENT + (
+            'CATALOG_TEMPLATE_DEFAULTS = {"ACME_QUERY_TEMPLATE": (build(), ())}\n'
+        )
+        errors, _ = self._check(self._template(default=BUILT_IN), client=client)
+        self.assertTrue(
+            any("CATALOG_TEMPLATE_DEFAULTS entry unreadable" in e for e in errors)
+        )
+
+    def test_real_collectors_declare_a_readable_mapping(self):
+        """Splunk ES and Elastic declare their built-in templates for this rule."""
+        root = Path(__file__).resolve().parents[2]
+        expected = {
+            "splunk-es": {
+                "SPLUNKES_QUERY_TEMPLATE",
+                "SPLUNKES_LOGGING_QUERY_TEMPLATE",
+            },
+            "elastic": {"ELASTIC_QUERY_TEMPLATE"},
+        }
+        for name, settings in expected.items():
+            with self.subTest(collector=name):
+                sources = contract.analyse_collector(root / name)
+                self.assertEqual(sources.template_errors, [])
+                self.assertEqual(set(sources.template_defaults), settings)
+
+
 class PlaceholdersTest(unittest.TestCase):
     def test_top_level_names(self):
         self.assertEqual(
