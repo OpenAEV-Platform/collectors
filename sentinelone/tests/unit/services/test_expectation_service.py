@@ -167,7 +167,6 @@ class TestSentinelOneExpectationService(unittest.TestCase):
         config = MagicMock()
 
         service = module.SentinelOneExpectationService(config=config)
-        service.disable_strict_end_date = True
 
         expectation = MagicMock()
         m_signature_extractor.extract_end_date.return_value = None
