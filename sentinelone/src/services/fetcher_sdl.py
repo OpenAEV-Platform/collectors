@@ -40,6 +40,8 @@ class FetcherSDL:
         "src_parent_process_name": "src.process.parent.name",
         "src_ip": "src.ip.address",
         "dst_ip": "dst.ip.address",
+        "tgt_file_name": "tgt.file.name",
+        "indicator_name": "indicator.name",
     }
 
     def __init__(self, client_api: SentinelOneClientAPI):

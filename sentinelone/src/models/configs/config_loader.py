@@ -182,6 +182,9 @@ class ConfigLoader(ConfigBaseSettings):
                 "sentinelone_logging_max_interval": {
                     "data": self.sentinelone.logging_max_interval
                 },
+                "sentinelone_logging_max_traces": {
+                    "data": self.sentinelone.logging_max_traces
+                },
             },
             config_base_model=self,
         )

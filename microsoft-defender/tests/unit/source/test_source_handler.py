@@ -310,16 +310,43 @@ class TestDefenderPreventionMatching(unittest.TestCase):
         alert = _alert("new", [_process(f"{self.IMPLANT}.exe", "detected")])
         self.assertEqual(self._match(alert), (False, False))
 
-    def test_handled_alert_stays_prevented(self):
-        alert = _alert("resolved", [_process(f"{self.IMPLANT}.exe", "detected")])
-        self.assertEqual(self._match(alert), (True, True))
+    def test_handled_alert_without_blocking_evidence_is_not_prevented(self):
+        """The triage status says nothing about blocking (collectors#730)."""
+        for status in ["inProgress", "resolved"]:
+            alert = _alert(
+                status,
+                [_process(f"{self.IMPLANT}.exe", "detected", remediationStatus="none")],
+            )
+            self.assertEqual(self._match(alert), (False, False), status)
+
+    def test_handled_alert_with_blocking_evidence_is_prevented(self):
+        for status in ["new", "inProgress", "resolved"]:
+            for remediation_status in ["prevented", "blocked", "remediated"]:
+                alert = _alert(
+                    status,
+                    [
+                        _process(
+                            f"{self.IMPLANT}.exe",
+                            "detected",
+                            remediationStatus=remediation_status,
+                        )
+                    ],
+                )
+                self.assertEqual(
+                    self._match(alert), (True, True), (status, remediation_status)
+                )
 
     def test_detection_is_unchanged(self):
-        alert = _alert("new", [_process("unrelated.exe", "blocked")])
-        self.assertEqual(
-            self._match(alert, self._expectation(module.DetectionExpectation)),
-            (True, False),
-        )
+        for status in ["new", "inProgress", "resolved"]:
+            for alert in (
+                _alert(status, [_process("unrelated.exe", "blocked")]),
+                _alert(status, [_process(f"{self.IMPLANT}.exe", "detected")]),
+            ):
+                self.assertEqual(
+                    self._match(alert, self._expectation(module.DetectionExpectation)),
+                    (True, False),
+                    status,
+                )
 
 
 if __name__ == "__main__":

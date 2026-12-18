@@ -582,3 +582,35 @@ def test_tag_only_adds_the_deleted_tag():
     assert "github_end_date" not in tagged[0]["asset_metadata"]
     assert _end_dated(daemon) == []
     assert _deleted(daemon) == []
+
+
+def test_one_failed_upsert_never_stops_the_owner_s_archived_repositories_being_end_dated():
+    # A single upsert refused (acme/api) used to take the whole owner out of complete_owners,
+    # so no archived repository of that owner was ever end-dated. Only the failed reference
+    # is left alone now.
+    known, overviews = _legacy_known()
+    known.append(
+        {
+            "asset_id": "r-api",
+            "asset_name": "acme/api",
+            "asset_external_reference": "github:repository:R_api",
+        }
+    )
+    daemon = _daemon(
+        {**BASE, "github_include_archived": False}, known=known, overviews=overviews
+    )
+    daemon.client = LegacyPackage()
+
+    def upsert(payload):
+        if payload["asset_external_reference"] == "github:repository:R_api" and (
+            "github_end_date" not in (payload.get("asset_metadata") or {})
+        ):
+            raise RuntimeError("500")
+        return payload
+
+    daemon.api.endpoint.upsert.side_effect = upsert
+    daemon._process_message()
+    ended = sorted(e["asset_external_reference"] for e in _end_dated(daemon))
+    assert "github:repository:R_legacy" in ended
+    assert "github:repository:R_api" not in ended
+    assert _deleted(daemon) == []

@@ -71,10 +71,6 @@ run_collector_tests() {
   echo "→ poetry install --with test"
   poetry install --with test
 
-  # Install coverage tooling
-  echo "→ pip install coverage"
-  poetry run pip install -q coverage
-
   # Detect test directory
   local test_dir=""
   if [ -d "test" ]; then

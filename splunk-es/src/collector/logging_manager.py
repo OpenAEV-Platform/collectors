@@ -2,7 +2,8 @@
 
 This module runs the Logging pass of a collection cycle: it searches the
 Splunk raw-event indexes for each pending LOGGING expectation and reports the
-ones found as "Logged", with a trace.
+ones found as "Logged", with one trace per matching event (up to a maximum,
+the strongest first).
 
 The pass only ever reports successes: "Not Logged" is written by the platform
 when the expectation expires. It never waits: an expectation that cannot be
@@ -30,7 +31,7 @@ from src.services.logging_fetch import (
     LoggingMalformed,
     LoggingRows,
 )
-from src.services.logging_matcher import LoggingMatcher, Match, NoMatch
+from src.services.logging_matcher import LoggingMatcher, Match
 from src.services.logging_query import LoggingQuery, Unqueryable
 from src.services.logging_trace import LoggingTraceBuilder
 from src.services.models import LoggingEvent
@@ -100,6 +101,7 @@ class LoggingManager:
         trace_builder: LoggingTraceBuilder,
         period: timedelta,
         max_interval: timedelta,
+        max_traces: int,
         on_suspend: Callable[[], None],
         matcher: LoggingMatcher | None = None,
         now: Callable[[], datetime] | None = None,
@@ -115,6 +117,8 @@ class LoggingManager:
             period: Collector period, the first search interval.
             max_interval: Longest interval between two searches of an
                 expectation. A value below the period means the period.
+            max_traces: Most traces sent for one expectation; the strongest
+                matches are kept.
             on_suspend: Called once when the pass is suspended, to withdraw
                 LOGGING from the supported expectation types.
             matcher: Matcher of the returned events.
@@ -135,6 +139,7 @@ class LoggingManager:
                 "SPLUNKES_LOGGING_MAX_INTERVAL, default PT15M) is below the "
                 f"collector period: searches back off up to the period ({period})"
             )
+        self.max_traces = max_traces
         self.on_suspend = on_suspend
         self.matcher = matcher or LoggingMatcher()
         self.now = now or (lambda: datetime.now(timezone.utc))
@@ -178,11 +183,11 @@ class LoggingManager:
         # Searches stop after one period, so that Detection, which runs after
         # this pass, is never delayed by much more than a period.
         deadline = now + self.period
-        traces: dict[str, ExpectationTrace] = {}
+        traces: dict[str, list[ExpectationTrace]] = {}
         for expectation in self._most_overdue_first(expectations):
             expectation_id = str(expectation.inject_expectation_id)
             try:
-                trace = self._process_expectation(expectation, now, deadline, summary)
+                found = self._process_expectation(expectation, now, deadline, summary)
             except Exception as e:
                 self.logger.error(
                     f"{LOG_PREFIX} Error processing LOGGING expectation "
@@ -193,8 +198,8 @@ class LoggingManager:
                 continue
             if self.suspended:
                 break
-            if trace is not None:
-                traces[expectation_id] = trace
+            if found:
+                traces[expectation_id] = found
 
         if traces:
             self._report_logged(traces, now, summary)
@@ -210,14 +215,14 @@ class LoggingManager:
 
     def _report_logged(
         self,
-        traces: dict[str, ExpectationTrace],
+        traces: dict[str, list[ExpectationTrace]],
         now: datetime,
         summary: LoggingSummary,
     ) -> None:
         """Report the matched expectations as Logged, then send their traces.
 
         Args:
-            traces: The trace of each matched expectation, by ID.
+            traces: The traces of each matched expectation, by ID.
             now: Time of the pass.
             summary: Counts of the pass, updated here.
 
@@ -231,7 +236,9 @@ class LoggingManager:
         for expectation_id in traces.keys() - set(updated):
             self._back_off(expectation_id, now)
         if updated:
-            summary.errors += self._submit_traces([traces[i] for i in updated])
+            summary.errors += self._submit_traces(
+                [trace for i in updated for trace in traces[i]]
+            )
 
     def _most_overdue_first(
         self, expectations: list[LoggingExpectation]
@@ -259,7 +266,7 @@ class LoggingManager:
         now: datetime,
         deadline: datetime,
         summary: LoggingSummary,
-    ) -> ExpectationTrace | None:
+    ) -> list[ExpectationTrace]:
         """Search one expectation.
 
         Args:
@@ -269,12 +276,13 @@ class LoggingManager:
             summary: Counts of the pass, updated here.
 
         Returns:
-            The trace when the expectation is Logged, otherwise None.
+            The traces when the expectation is Logged, otherwise an empty
+            list.
 
         """
         expectation_id = str(expectation.inject_expectation_id)
         if not self._is_ready(expectation, now, deadline, summary):
-            return None
+            return []
 
         query = self.build_query(expectation)
         if isinstance(query, Unqueryable):
@@ -283,38 +291,49 @@ class LoggingManager:
                 f"searched: {query.reason}"
             )
             summary.unqueryable += 1
-            return None
+            return []
 
         events = self._search(query, expectation_id, now, summary)
         if events is None:
-            return None
+            return []
 
-        match = self.matcher.match(query, events)
-        if isinstance(match, Unqueryable):
+        matches = self.matcher.match(query, events)
+        if isinstance(matches, Unqueryable):
             self.logger.debug(
                 f"{LOG_PREFIX} LOGGING expectation {expectation_id} cannot be "
-                f"matched: {match.reason}"
+                f"matched: {matches.reason}"
             )
             # The search ran anyway: back off so it does not run every cycle.
             summary.unqueryable += 1
             self._back_off(expectation_id, now)
-            return None
-        if isinstance(match, NoMatch):
+            return []
+        if not matches:
             self.logger.debug(
                 f"{LOG_PREFIX} No returned event records LOGGING expectation "
                 f"{expectation_id} yet, retrying later"
             )
             summary.no_match += 1
             self._back_off(expectation_id, now)
-            return None
+            return []
 
-        trace = self._build_trace(match, query, expectation_id, summary)
-        if trace is None:
-            # The same event would fail again: do not search it every cycle.
+        if len(matches) > self.max_traces:
+            # The matches are sorted, so the cut only drops the weakest ones.
+            self.logger.info(
+                f"{LOG_PREFIX} LOGGING expectation {expectation_id}: "
+                f"{len(matches)} matching events, sending the {self.max_traces} "
+                "strongest (SPLUNKES_LOGGING_MAX_TRACES)"
+            )
+        traces = [
+            trace
+            for match in matches[: self.max_traces]
+            if (trace := self._build_trace(match, query, expectation_id, summary))
+        ]
+        if not traces:
+            # The same events would fail again: do not search them every cycle.
             self._back_off(expectation_id, now)
-        # A trace keeps the backoff until the update succeeds, so a failing
+        # Traces keep the backoff until the update succeeds, so a failing
         # update is retried at a growing interval too.
-        return trace
+        return traces
 
     def _is_ready(
         self,
@@ -400,7 +419,7 @@ class LoggingManager:
         expectation_id: str,
         summary: LoggingSummary,
     ) -> ExpectationTrace | None:
-        """Build the trace of a match; no trace means no update.
+        """Build the trace of a match; a failed trace is left out.
 
         Args:
             match: The matched signal and event.

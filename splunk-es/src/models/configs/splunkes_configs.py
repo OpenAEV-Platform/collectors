@@ -3,6 +3,7 @@
 import logging
 from datetime import timedelta
 from typing import Optional
+from urllib.parse import urlparse
 
 from pydantic import (
     Field,
@@ -19,6 +20,7 @@ from src.models.configs import ConfigBaseSettings
 LOG_PREFIX = "[SplunkESConfig]"
 
 MAX_LOGGING_INTERVAL = timedelta(hours=1)
+MAX_LOGGING_TRACES = 1000
 
 
 class _ConfigLoaderSplunkES(ConfigBaseSettings):
@@ -34,13 +36,30 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
         alias="SPLUNKES_BASE_URL",
         description="Base URL for the Splunk ES instance (e.g., https://splunk.company.com:8089).",
     )
-    username: str = Field(
-        alias="SPLUNKES_USERNAME",
-        description="Username for Splunk ES authentication.",
+    web_base_url: Optional[str] = Field(
+        alias="SPLUNKES_WEB_BASE_URL",
+        default=None,
+        description="Splunk Web base URL used in the trace links (e.g. "
+        "https://splunk.company.com or https://proxy.company.com/splunk). "
+        "Leave empty to use SPLUNKES_BASE_URL with port 8089 replaced by 8000.",
     )
-    password: SecretStr = Field(
+    token: Optional[SecretStr] = Field(
+        alias="SPLUNKES_TOKEN",
+        default=None,
+        description="Splunk authentication token (preferred), sent as a Bearer "
+        "token. When set, the username and password are ignored.",
+    )
+    username: Optional[str] = Field(
+        alias="SPLUNKES_USERNAME",
+        default=None,
+        description="Username for Splunk ES basic authentication (used when no "
+        "token is set).",
+    )
+    password: Optional[SecretStr] = Field(
         alias="SPLUNKES_PASSWORD",
-        description="Password for Splunk ES authentication.",
+        default=None,
+        description="Password for Splunk ES basic authentication (used when no "
+        "token is set).",
     )
     alerts_index: Optional[str] = Field(
         alias="SPLUNKES_ALERTS_INDEX",
@@ -103,7 +122,8 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
         description="SPL template of the Logging search, to adapt it to your "
         "data (sourcetypes, data models, field names). Placeholders: {indexes}, "
         "{earliest}, {latest}, {terms}, {source_ips}, {target_ips}. Must "
-        "include '| table _time, index, _raw'. Leave empty to use the built-in "
+        "include '| table _time, index, _raw' (add _cd to link each trace to "
+        "its event). Leave empty to use the built-in "
         "search.",
     )
     logging_max_interval: timedelta = Field(
@@ -114,8 +134,22 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
         "period and their interval doubles while nothing is found; a value "
         "below the collector period means the period.",
     )
+    logging_max_traces: int = Field(
+        alias="SPLUNKES_LOGGING_MAX_TRACES",
+        default=50,
+        gt=0,
+        le=MAX_LOGGING_TRACES,
+        description="Most traces sent for one LOGGING expectation (1 to "
+        f"{MAX_LOGGING_TRACES}). Every matching event becomes a trace, the "
+        "strongest first (marker, then source IP, then target IP); the "
+        "events beyond this number are not sent.",
+    )
 
     @field_validator(
+        "web_base_url",
+        "token",
+        "username",
+        "password",
         "alerts_index",
         "time_window",
         "retry_window",
@@ -135,11 +169,41 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
         natural way back to the built-in query, so an empty value must mean
         "unset": ``SPLUNKES_QUERY_TEMPLATE=`` uses the built-in query,
         ``SPLUNKES_ALERTS_INDEX=`` the ``notable`` index and
-        ``SPLUNKES_TIME_WINDOW=`` the one-hour window.
+        ``SPLUNKES_TIME_WINDOW=`` the one-hour window. The credentials of the
+        unused authentication method are sent blank too: a blank token means
+        username/password authentication, and vice versa.
         """
         if isinstance(value, str) and not value.strip():
             raise PydanticUseDefault()
         return value
+
+    @field_validator("web_base_url")
+    @classmethod
+    def _check_web_base_url(cls, value: Optional[str]) -> Optional[str]:
+        """Require a plain http(s) URL with a host, so the trace links open in a browser.
+
+        Raises:
+            ValueError: If the URL has no http(s) scheme or no host, carries
+                credentials, or contains a query or fragment delimiter.
+
+        """
+        if value is None:
+            return value
+        url = value.strip()
+        parsed = urlparse(url)
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.hostname
+            or "@" in parsed.netloc
+            or "?" in url
+            or "#" in url
+        ):
+            raise ValueError(
+                "SPLUNKES_WEB_BASE_URL must be an http(s) URL with a host and "
+                "without credentials, query or fragment, e.g. "
+                "https://splunk.company.com"
+            )
+        return url
 
     @field_validator("logging_max_interval")
     @classmethod
@@ -151,6 +215,22 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
                 f"most PT1H, got {value}"
             )
         return value
+
+    @model_validator(mode="after")
+    def _require_credentials(self) -> "_ConfigLoaderSplunkES":
+        """Require a token, or both a username and a password.
+
+        Raises:
+            ValueError: If neither credential is complete.
+
+        """
+        if not self.token and not (self.username and self.password):
+            raise ValueError(
+                "Splunk authentication requires either SPLUNKES_TOKEN (a Splunk "
+                "authentication token, preferred) or both SPLUNKES_USERNAME and "
+                "SPLUNKES_PASSWORD"
+            )
+        return self
 
     @model_validator(mode="after")
     def _require_logging_indexes(self) -> "_ConfigLoaderSplunkES":
@@ -172,7 +252,7 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
         return self
 
     # Defined last on purpose: it wraps the other validators of these fields.
-    @field_validator("logging_max_interval", mode="wrap")
+    @field_validator("logging_max_interval", "logging_max_traces", mode="wrap")
     @classmethod
     def _ignore_invalid_logging_setting_when_disabled(
         cls, value: object, handler: ValidatorFunctionWrapHandler, info: ValidationInfo

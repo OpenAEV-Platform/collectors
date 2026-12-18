@@ -7,7 +7,9 @@ from pydantic import BaseModel, Discriminator, Field, Tag
 from pydantic.networks import IPvAnyAddress
 from pyoaev.signatures.types import SignatureTypes
 
-PREVENTED_STATUSES = ("prevented", "blocked")
+# detectionStatus or remediationStatus values that mean Defender stopped the
+# activity; the README states the same rule (collectors#730)
+PREVENTED_STATUSES = ("prevented", "blocked", "remediated")
 
 
 class BaseEvidence(BaseModel):
@@ -104,6 +106,8 @@ class deviceEvidence(BaseEvidence):
     )
     device_dns_name: str | None = Field(None, alias="deviceDnsName")
     host_name: str | None = Field(None, alias="hostName")
+    # device the drill-down by device and time reads (collectors#737)
+    mde_device_id: str | None = Field(None, alias="mdeDeviceId")
     last_ip_address: IPvAnyAddress | None = Field(None, alias="lastIpAddress")
     last_external_ip_address: IPvAnyAddress | None = Field(
         None, alias="lastExternalIpAddress"

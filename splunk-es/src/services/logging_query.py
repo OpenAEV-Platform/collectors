@@ -24,7 +24,7 @@ END_DATE_SIGNATURE_TYPE = "end_date"
 # SPLUNKES_LOGGING_QUERY_TEMPLATE can replace it, with these placeholders.
 LOGGING_QUERY_TEMPLATE = (
     "search index IN ({indexes}) earliest={earliest} latest={latest} ({terms})"
-    " | table _time, index, host, sourcetype, _raw"
+    " | table _time, index, host, sourcetype, _cd, _raw"
 )
 LOGGING_TEMPLATE_PLACEHOLDERS = frozenset(
     {"indexes", "earliest", "latest", "terms", "source_ips", "target_ips"}

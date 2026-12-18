@@ -149,10 +149,11 @@ def _setup(collector: module.Collector, self_hosted: bool = False) -> None:
 
 
 def _configured(logging_enabled: bool = True) -> module.Collector:
-    """Build a collector with a real period and max interval."""
+    """Build a collector with a real period, max interval and max traces."""
     collector = _collector(logging_enabled=logging_enabled)
     collector.config_instance.collector.period = timedelta(minutes=2)
     collector.config_instance.sentinelone.logging_max_interval = timedelta(minutes=30)
+    collector.config_instance.sentinelone.logging_max_traces = 20
     return collector
 
 
@@ -304,6 +305,7 @@ class TestCollectorLoggingPass(unittest.TestCase):
             build_trace=MagicMock(),
             period=timedelta(minutes=1),
             max_interval=timedelta(minutes=15),
+            max_traces=50,
             on_suspend=collector._withdraw_logging,
         )
         collector.expectation_manager = MagicMock()
@@ -341,6 +343,7 @@ class TestCollectorLoggingPass(unittest.TestCase):
                 fetch.assert_called_once_with(fetcher, query)
                 self.assertEqual(manager.period, timedelta(minutes=2))
                 self.assertEqual(manager.max_interval, timedelta(minutes=30))
+                self.assertEqual(manager.max_traces, 20)
                 self.assertEqual(manager.collector_id, "collector-1")
                 manager.on_suspend()
                 self.assertEqual(

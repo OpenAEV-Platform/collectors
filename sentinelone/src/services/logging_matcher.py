@@ -1,9 +1,10 @@
 """SentinelOne Logging matcher.
 
-This module decides whether the events returned by the Logging search record
-an inject: one event inside the inject window whose process names contain the
-inject marker, or whose source or destination IP is one of the inject IPs, is
-enough.
+This module decides which events returned by the Logging search record an
+inject: an event inside the inject window whose process names contain the
+inject marker, or whose source or destination IP is one of the inject IPs.
+One such event is enough to report the inject as Logged, and every one of
+them becomes a trace.
 """
 
 import ipaddress
@@ -37,7 +38,7 @@ class Match:
 
     Attributes:
         match_type: Strongest signal found in the event.
-        event: The chosen event.
+        event: The matching event.
 
     """
 
@@ -45,41 +46,33 @@ class Match:
     event: LoggingEvent
 
 
-@dataclass(frozen=True)
-class NoMatch:
-    """No event of the inject window contains any signal of the search."""
-
-
-LoggingMatchResult = Match | NoMatch
-
-
 def match_logging_events(
     query: LoggingQuery, events: Sequence[LoggingEvent]
-) -> LoggingMatchResult:
-    """Find the event that best records the inject.
+) -> list[Match]:
+    """Find every event that records the inject, the strongest first.
 
     SentinelOne already filtered the events, but the check is done again here:
     to know which signal matched, and to keep only events inside the exact
-    window and with an exact IP.
+    inject window and with an exact IP.
 
-    When several events match, the strongest signal wins (marker, then source
-    IP, then target IP), even over an earlier event. Among events with the
-    same signal, the earliest one is chosen.
+    The matches are sorted by signal (marker, then source IP, then target IP),
+    so the strongest evidence comes first even when it happened later. Among
+    events with the same signal, the earliest comes first.
 
     Args:
         query: The Logging search of the expectation.
         events: Events returned by the Logging search.
 
     Returns:
-        ``Match`` with the strongest signal and its event, or ``NoMatch`` when
-        no event of the window contains a signal.
+        The matches, sorted; an empty list when no event of the window
+        contains a signal.
 
     """
     markers = [marker.casefold() for marker in query.markers]
     source_ips = _parse_ips(query.source_ips)
     target_ips = _parse_ips(query.target_ips)
 
-    best: Match | None = None
+    matches: list[Match] = []
     outside_window = 0
     for event in events:
         # The exact inject window, not the search one: the search is rounded
@@ -88,18 +81,15 @@ def match_logging_events(
             outside_window += 1
             continue
         match_type = _strongest_signal(event, markers, source_ips, target_ips)
-        if match_type is None:
-            continue
-        candidate = Match(match_type=match_type, event=event)
-        if best is None or _rank(candidate) < _rank(best):
-            best = candidate
+        if match_type is not None:
+            matches.append(Match(match_type=match_type, event=event))
 
+    matches.sort(key=_rank)
     logger.debug(
         f"{LOG_PREFIX} Checked {len(events)} events "
-        f"({outside_window} outside the window): "
-        f"{best.match_type.value if best else 'no match'}"
+        f"({outside_window} outside the window): {len(matches)} matches"
     )
-    return best or NoMatch()
+    return matches
 
 
 def _strongest_signal(
