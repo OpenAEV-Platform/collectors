@@ -93,16 +93,17 @@ class TestProcessBatchErrors(unittest.TestCase):
 
     @patch.object(module, "time_window_over", return_value=True)
     @patch.object(module, "detect_correct_date", return_value=True)
-    def test_genuine_no_match_past_window_is_still_not_detected(self, _date, _window):
+    def test_genuine_no_match_past_window_stays_pending(self, _date, _window):
+        """A miss past the retry window is not written (issue #763): the alerts of a
+        scheduled detection rule can arrive later, and the platform expiration closes it.
+        """
         self.source_handler.get_source_data.return_value = [MagicMock()]
         self.source_handler.match_signature_groups_and_alert_data.return_value = False
 
         results, bulk_data = self._run_cycle(self.batch)
 
-        self.assertEqual(len(results), 2)
-        for expectation_id in ("e1", "e2"):
-            self.assertEqual(bulk_data[expectation_id]["result"], "Not Detected")
-            self.assertFalse(bulk_data[expectation_id]["is_success"])
+        self.assertEqual(results, [])
+        self.assertEqual(bulk_data, {})
 
 
 class TestExpectationUploaderErrorGuard(unittest.TestCase):
