@@ -14,5 +14,13 @@
   "manager_supported": true,
   "container_version": "rolling",
   "container_image": "openaev/collector-splunk-es",
-  "container_type": "COLLECTOR"
+  "container_type": "COLLECTOR",
+  "capabilities": [
+    "ACCESS_ASSESSMENT",
+    "MANAGE_ASSESSMENT",
+    "MANAGE_DOCUMENTS",
+    "MANAGE_SECURITY_PLATFORMS",
+    "MANAGE_TAGS",
+    "MANAGE_TENANT_SETTINGS"
+  ]
 }
