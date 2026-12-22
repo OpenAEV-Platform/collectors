@@ -40,8 +40,8 @@ The platforms come from Atomic Red Team, except that command prompt atomics, and
 cleanup uses a Windows-only construct (Windows path, environment variable, registry or `.exe`), are imported for Windows
 only. To correct a single atomic, maintainers add its id to `PLATFORM_OVERRIDES` in `openaev_atomic_red_team.py`.
 
-Payloads are imported as `COMMUNITY` source, `UNVERIFIED` status, `ALL_ARCHITECTURES`, with `PREVENTION` and `DETECTION`
-expectations. A short list of atomic tests that have already been curated into the official OpenAEV payload library is
+Payloads are imported as `COMMUNITY` source, `UNVERIFIED` status, `ALL_ARCHITECTURES`, with `PREVENTION`, `DETECTION` and
+`LOGGING` expectations. A short list of atomic tests that have already been curated into the official OpenAEV payload library is
 skipped to avoid duplicates. At the end of each run, payloads previously imported by this collector but no longer present
 in the index are deprecated. The collector only imports payloads; it does not connect to a security platform and does not
 reconcile detection / prevention expectations.

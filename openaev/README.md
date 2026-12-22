@@ -165,9 +165,13 @@ On each run, the collector:
    payloads previously imported by this collector that are no longer present in the manifest.
 
 When a payload entry does not declare `payload_expected_security_platforms` itself, the collector fills in a default
-for the expectation types the payload declares: `DETECTION` -> `EDR`, `XDR`, `SIEM` and `PREVENTION` -> `EDR`, `XDR`
-(native OpenAEV payloads are endpoint command execution / file drops). A value declared in the payload library JSON
-always takes precedence, and payloads without expectations are left untouched.
+for the expectation types the payload declares: `DETECTION` -> `EDR`, `XDR`, `SIEM`, `LOGGING` -> `EDR`, `XDR`, `SIEM`
+and `PREVENTION` -> `EDR`, `XDR` (native OpenAEV payloads are endpoint command execution / file drops). A value declared
+in the payload library JSON always takes precedence, and payloads without expectations are left untouched.
+
+A payload expecting `DETECTION` or `PREVENTION` also expects `LOGGING`: the collector adds it, since the payload library
+does not declare it. When the entry declares its own expected security platforms for `DETECTION`, `LOGGING` gets the
+same ones.
 
 ## Data source
 

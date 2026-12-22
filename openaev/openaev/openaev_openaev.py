@@ -10,14 +10,34 @@ from openaev.configuration.config_loader import ConfigLoader
 
 # OpenAEV native payloads are endpoint command execution / file drops: the
 # detecting/preventing security platforms are endpoint agents (EDR/XDR) and the
-# SIEM that ingests their telemetry. Applied per expectation type declared on
-# the payload, only when the source repo JSON does not declare
-# payload_expected_security_platforms itself (an explicit value always wins).
-# Empty would mean "any platform".
+# SIEM that ingests their telemetry, which is also where the execution must be
+# logged. Applied per expectation type declared on the payload, only when the
+# source repo JSON does not declare payload_expected_security_platforms itself
+# (an explicit value always wins). Empty would mean "any platform".
 DEFAULT_EXPECTED_SECURITY_PLATFORMS = {
     "DETECTION": ["EDR", "XDR", "SIEM"],
+    "LOGGING": ["EDR", "XDR", "SIEM"],
     "PREVENTION": ["EDR", "XDR"],
 }
+LOGGING_TRIGGERS = ("DETECTION", "PREVENTION")
+
+
+def add_logging_expectation(payload_information) -> None:
+    """Add LOGGING to a payload expecting DETECTION or PREVENTION.
+
+    The payload library declares no LOGGING: it is derived here. An explicit,
+    non-empty expected security platforms map gets LOGGING on DETECTION's
+    platforms; payloads without DETECTION nor PREVENTION are left untouched.
+    """
+    expectations = payload_information.get("payload_expectations") or []
+    if "LOGGING" in expectations or not any(
+        expectation_type in expectations for expectation_type in LOGGING_TRIGGERS
+    ):
+        return
+    payload_information["payload_expectations"] = [*expectations, "LOGGING"]
+    platforms = payload_information.get("payload_expected_security_platforms")
+    if platforms and "DETECTION" in platforms and "LOGGING" not in platforms:
+        platforms["LOGGING"] = list(platforms["DETECTION"])
 
 
 def apply_default_expected_security_platforms(payload_information) -> None:
@@ -168,9 +188,11 @@ class OpenAEVOpenAEV(CollectorDaemon):
             elif "file_drop_file" in payload_information and new_document is not None:
                 payload_information["file_drop_file"] = new_document["document_id"]
 
-            # Declare expected security platform types on the payload's
-            # predefined expectations when the source repo JSON does not
-            # declare them itself (only for expectation types the payload has).
+            # Expect LOGGING along with DETECTION or PREVENTION, then declare
+            # expected security platform types on the payload's predefined
+            # expectations when the source repo JSON does not declare them
+            # itself (only for expectation types the payload has).
+            add_logging_expectation(payload_information)
             apply_default_expected_security_platforms(payload_information)
 
             self.api.payload.upsert(payload_information)
