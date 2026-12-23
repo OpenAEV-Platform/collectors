@@ -3,7 +3,8 @@ from the REST API, which serves a public and a private repository alike. Without
 repository is public, and all of it comes from its public links: the API allows 60 calls an hour
 to an address without a token, and many collectors can share one. Every answer is read bounded;
 redirects are followed by hand, a few at most, over HTTPS only, and the token goes to the API's
-host alone: an asset's download is redirected to GitHub's storage, which must never see it."""
+host alone: an asset's download is redirected to GitHub's storage, which must never see it.
+"""
 
 import re
 import threading
