@@ -66,9 +66,10 @@ moving while collectors upgrade.
   being copied. Plan the release's size plus a margin of about 256 MiB for the interpreter and
   what it reads (the manifest as a document, the file being downloaded): up to 768 MiB for a
   release at its 512 MiB limit. The image sets no memory limit; if you set one, keep to this.
-- GitHub rate limit: without a token GitHub allows 60 calls an hour, and a run costs three calls
-  plus one for each file of the release, so a release of more than 57 files cannot be read. A run
-  that meets the limit stops and says so; set `SCENARIOS_GITHUB_TOKEN` (below).
+- GitHub: no token is needed, the repository is public. Without one, the pointer and the files are
+  read from the repository's public links, and a new release costs one call to the API, which
+  allows 60 an hour for one address. A run that meets the limit stops and says so, and the next
+  one tries again.
 
 ## Configuration variables
 
@@ -100,12 +101,13 @@ if present (see `scenarios/config.yml.sample` and `.env.sample`).
 | Repository     | `scenarios.repository`     | `SCENARIOS_REPOSITORY`      | `OpenAEV-Platform/scenarios` | No        | The repository whose releases are followed, as `owner/name`.       |
 | Channel        | `scenarios.channel`        | `SCENARIOS_CHANNEL`         | `edge`                       | No        | `edge` (every release) or `stable` (the recommended ones).         |
 | GitHub API URL | `scenarios.github_api_url` | `SCENARIOS_GITHUB_API_URL`  | `https://api.github.com`     | No        | The GitHub REST API the releases are read from, over HTTPS.        |
-| GitHub Token   | `scenarios.github_token`   | `SCENARIOS_GITHUB_TOKEN`    |                              | No        | A fine-grained personal access token (see below), needed while the repository is private, and to read a release of more than 57 files. |
+| GitHub Token   | `scenarios.github_token`   | `SCENARIOS_GITHUB_TOKEN`    |                              | No        | A fine-grained personal access token (see below), not needed for a public repository. |
 | Dry Run        | `scenarios.dry_run`        | `SCENARIOS_DRY_RUN`         | `true`                       | No        | `true` checks each release and sends nothing; `false` sends it to the platform's catalogue. |
 
 ### The GitHub token
 
-Give the collector the least a token can have: a **fine-grained personal access token**, with
+The scenarios repository is public: leave the token out. To follow a private repository, give the
+collector the least a token can have: a **fine-grained personal access token**, with
 `OpenAEV-Platform` as resource owner, **this repository only** (`OpenAEV-Platform/scenarios`),
 and the permission **Contents: read** (with the `Metadata: read` that comes with it), nothing
 else. Never a classic token with the `repo` scope: it can write, and whoever reads the

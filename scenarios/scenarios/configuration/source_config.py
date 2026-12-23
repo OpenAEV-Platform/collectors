@@ -24,7 +24,7 @@ class SourceConfig(BaseConfigModel):
     )
     github_token: SecretStr | None = Field(
         default=None,
-        description="A fine-grained GitHub token, Contents: read on this repository only, needed while it is private.",
+        description="A fine-grained GitHub token, Contents: read on this repository only, not needed when it is public.",
     )
     dry_run: bool = Field(
         default=True,

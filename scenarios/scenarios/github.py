@@ -1,5 +1,8 @@
-"""The channel's pointer and the release's files, read from the GitHub REST API, which serves
-a public and a private repository alike. Every answer is read bounded; redirects are followed
+"""The channel's pointer and the release's files, read from GitHub. With a token, all of it comes
+from the REST API, which serves a public and a private repository alike. Without one, the
+repository is public, and only the release's list of files comes from the API, which allows 60
+calls an hour without a token; the pointer and the files come from the repository's public
+links, which that limit does not count. Every answer is read bounded; redirects are followed
 by hand, a few at most, over HTTPS only, and the token goes to the API's host alone: an asset's
 download is redirected to GitHub's storage, which must never see it."""
 
@@ -7,7 +10,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import requests
 import urllib3
@@ -35,7 +38,7 @@ class SourceError(Exception):
 
 @dataclass(frozen=True)
 class Asset:
-    """A file of a release: its name, its size as GitHub gives it, and the API URL to get it."""
+    """A file of a release: its name, its size as GitHub gives it, and the URL to get it."""
 
     name: str
     size: int
@@ -59,7 +62,13 @@ class GitHubSource:
         if require_https and urlsplit(api_url).scheme != "https":
             raise SourceError("the GitHub API URL must use HTTPS")
         self._api = api_url.rstrip("/")
-        self._host = urlsplit(self._api).netloc
+        parts = urlsplit(self._api)
+        self._host = parts.netloc
+        # Where the repository's public links are: github.com for api.github.com, and the same
+        # host for a GitHub Enterprise Server, whose API is at /api/v3.
+        self._public = (
+            f"{parts.scheme}://{self._host.removeprefix('api.')}/{repository}"
+        )
         self._repository = repository
         self._token = token
         self._timeout = timeout
@@ -77,6 +86,8 @@ class GitHubSource:
         repository has no pointer for it yet."""
         url = (
             f"{self._api}/repos/{self._repository}/contents/{channel}.json?ref=channels"
+            if self._token
+            else f"{self._public}/raw/refs/heads/channels/{channel}.json"
         )
         # A private repository answers 404 without a token: the run says so, as "no pointer".
         return self.follow(
@@ -123,6 +134,10 @@ class GitHubSource:
             if not self._asset_url.fullmatch(link):
                 raise SourceError(
                     f"the release {release} has an asset served elsewhere: {name!r}"
+                )
+            if not self._token:
+                link = (
+                    f"{self._public}/releases/download/{release}/{quote(name, safe='')}"
                 )
             assets[name] = Asset(name, size, link)
         return assets
@@ -219,13 +234,14 @@ class GitHubSource:
         raise SourceError(f"too many redirects, over {MAX_REDIRECTS}")
 
     def _rate_limited(self) -> str:
-        """Why the run stops when GitHub has no call left to give it: a run costs three calls
-        and one more for each file, and GitHub gives 60 an hour without a token."""
+        """Why the run stops when GitHub has no call left to give it. Without a token a new
+        release costs one call, of the 60 an hour GitHub gives an address, which others share.
+        """
         if self._token:
             return "GitHub's rate limit is reached for the token: try again later"
         return (
-            "GitHub's rate limit is reached for calls without a token (60 an hour): "
-            "set SCENARIOS_GITHUB_TOKEN"
+            "GitHub's rate limit is reached for calls without a token (60 an hour for one "
+            "address): the next run tries again, or set SCENARIOS_GITHUB_TOKEN"
         )
 
     def _get(self, url: str, headers: dict[str, str]) -> requests.Response:
