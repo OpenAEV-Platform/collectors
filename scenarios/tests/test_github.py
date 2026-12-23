@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 import requests
+from tests.fake_github import Answer, FakeGitHub, fake_github
 
 from scenarios.github import CALL_THREAD, GitHubSource, SourceError
-from tests.fake_github import Answer, FakeGitHub, fake_github
 
 REPOSITORY = "OpenAEV-Platform/scenarios"
 TOKEN = "github-token-for-tests"
