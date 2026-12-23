@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 404,
+    "message": "Search session not found or expired.",
+    "status": "NOT_FOUND"
+  }
+}
