@@ -129,7 +129,7 @@ def test_logging_added_to_detection_or_prevention(expectations):
 
 @pytest.mark.parametrize(
     "payload_information",
-    [{}, {"payload_expectations": []}, {"payload_expectations": ["MANUAL"]}],
+    [{"payload_expectations": []}, {"payload_expectations": ["MANUAL"]}],
 )
 def test_logging_not_added_without_detection_nor_prevention(payload_information):
     before = dict(payload_information)
@@ -137,6 +137,26 @@ def test_logging_not_added_without_detection_nor_prevention(payload_information)
     add_logging_expectation(payload_information)
 
     assert payload_information == before
+
+
+@pytest.mark.parametrize("payload_information", [{}, {"payload_expectations": None}])
+def test_entry_without_expectations_gets_platform_defaults_and_logging(
+    payload_information,
+):
+    # The platform stores PREVENTION and DETECTION for such an entry.
+    add_logging_expectation(payload_information)
+    apply_default_expected_security_platforms(payload_information)
+
+    assert payload_information["payload_expectations"] == [
+        "PREVENTION",
+        "DETECTION",
+        "LOGGING",
+    ]
+    assert payload_information["payload_expected_security_platforms"] == {
+        "DETECTION": ["EDR", "XDR", "SIEM"],
+        "LOGGING": ["EDR", "XDR", "SIEM"],
+        "PREVENTION": ["EDR", "XDR"],
+    }
 
 
 def test_logging_not_duplicated():

@@ -20,16 +20,22 @@ DEFAULT_EXPECTED_SECURITY_PLATFORMS = {
     "PREVENTION": ["EDR", "XDR"],
 }
 LOGGING_TRIGGERS = ("DETECTION", "PREVENTION")
+# What the platform stores for an entry that declares no payload_expectations.
+PLATFORM_DEFAULT_EXPECTATIONS = ("PREVENTION", "DETECTION")
 
 
 def add_logging_expectation(payload_information) -> None:
     """Add LOGGING to a payload expecting DETECTION or PREVENTION.
 
-    The payload library declares no LOGGING: it is derived here. An explicit,
-    non-empty expected security platforms map gets LOGGING on DETECTION's
-    platforms; payloads without DETECTION nor PREVENTION are left untouched.
+    The payload library declares no LOGGING: it is derived here. An entry
+    without payload_expectations gets the platform's default expectations
+    written out, so that LOGGING joins them. An explicit, non-empty expected
+    security platforms map gets LOGGING on DETECTION's platforms; payloads
+    without DETECTION nor PREVENTION are left untouched.
     """
-    expectations = payload_information.get("payload_expectations") or []
+    expectations = payload_information.get("payload_expectations")
+    if expectations is None:
+        expectations = list(PLATFORM_DEFAULT_EXPECTATIONS)
     if "LOGGING" in expectations or not any(
         expectation_type in expectations for expectation_type in LOGGING_TRIGGERS
     ):

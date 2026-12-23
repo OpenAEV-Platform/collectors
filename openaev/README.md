@@ -170,7 +170,8 @@ and `PREVENTION` -> `EDR`, `XDR` (native OpenAEV payloads are endpoint command e
 in the payload library JSON always takes precedence, and payloads without expectations are left untouched.
 
 A payload expecting `DETECTION` or `PREVENTION` also expects `LOGGING`: the collector adds it, since the payload library
-does not declare it. When the entry declares its own expected security platforms for `DETECTION`, `LOGGING` gets the
+does not declare it. An entry without `payload_expectations` gets the platform's default, `PREVENTION` and `DETECTION`,
+written out with `LOGGING` and their default platforms. When the entry declares its own expected security platforms for `DETECTION`, `LOGGING` gets the
 same ones.
 
 ## Data source
