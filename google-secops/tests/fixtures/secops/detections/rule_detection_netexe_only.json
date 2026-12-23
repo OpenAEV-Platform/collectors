@@ -1,0 +1,56 @@
+{
+  "id": "de_4e9a1c63-7d5f-4b8c-9a0e-9f3d4c5e6a7b",
+  "type": "RULE_DETECTION",
+  "detectionTime": "2026-12-07T14:47:29Z",
+  "createdTime": "2026-12-07T14:47:29Z",
+  "detection": [
+    {
+      "ruleId": "ru_9b3e4c1a-5d6f-4a7b-8c9d-3e4f5a6b7c8d",
+      "ruleName": "net_user_enumeration",
+      "alertState": "ALERTING",
+      "ruleType": "SINGLE_EVENT"
+    }
+  ],
+  "collectionElements": [
+    {
+      "label": "e",
+      "references": [
+        {
+          "event": {
+            "metadata": {
+              "eventTimestamp": "2026-12-07T14:47:05Z",
+              "eventType": "PROCESS_LAUNCH",
+              "productName": "Microsoft-Windows-Security-Auditing",
+              "productEventType": "4688",
+              "logType": "WINEVTLOG"
+            },
+            "principal": {
+              "hostname": "win-target-01",
+              "asset": {
+                "hostname": "win-target-01"
+              },
+              "ip": [
+                "10.10.20.31"
+              ],
+              "process": {
+                "pid": "5120",
+                "file": {
+                  "fullPath": "C:\\Windows\\System32\\cmd.exe"
+                }
+              }
+            },
+            "target": {
+              "process": {
+                "pid": "6032",
+                "file": {
+                  "fullPath": "C:\\Windows\\System32\\net.exe"
+                },
+                "commandLine": "net user"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

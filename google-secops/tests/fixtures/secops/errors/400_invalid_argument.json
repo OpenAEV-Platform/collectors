@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 400,
+    "message": "Query is too long.",
+    "status": "INVALID_ARGUMENT"
+  }
+}
