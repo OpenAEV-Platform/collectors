@@ -46,7 +46,8 @@ class Asset:
 
 
 class GitHubSource:
-    """The releases of ``repository``, read from the GitHub API at ``api_url``."""
+    """The releases of ``repository``, read with ``token`` from the GitHub API at ``api_url``, or
+    without one from the public links of the same site."""
 
     def __init__(
         self,

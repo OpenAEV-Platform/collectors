@@ -440,3 +440,14 @@ def test_a_refusal_with_calls_left_is_not_taken_for_a_rate_limit() -> None:
         fake.answers[RELEASE_PATH] = Answer(403, b"{}", {"X-RateLimit-Remaining": "7"})
         with pytest.raises(SourceError, match="answered 403"):
             _source(fake).assets("2026.10.27.1")
+
+
+@pytest.mark.parametrize("status", [403, 404, 429])
+def test_a_public_file_refused_or_missing_is_an_error(status: int) -> None:
+    with fake_github() as fake:
+        path = f"/{REPOSITORY}/releases/download/2026.10.27.1/a.zip"
+        fake.raw(path, b"", status=status)
+        source = _source(fake, token=None)
+
+        with pytest.raises(SourceError, match=f"answered {status}"):
+            source.download(source.public_asset("2026.10.27.1", "a.zip", 7), limit=100)

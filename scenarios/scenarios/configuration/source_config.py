@@ -20,7 +20,10 @@ class SourceConfig(BaseConfigModel):
     )
     github_api_url: str = Field(
         default="https://api.github.com",
-        description="The GitHub REST API the releases are read from, over HTTPS.",
+        description=(
+            "The GitHub REST API, over HTTPS, read with a token. Without one, only its host is "
+            "used, for the public links."
+        ),
     )
     github_token: SecretStr | None = Field(
         default=None,
