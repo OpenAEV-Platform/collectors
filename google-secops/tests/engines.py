@@ -17,9 +17,12 @@ NOW = datetime(2026, 12, 7, 15, 30, tzinfo=UTC)
 
 
 def engine_for(
-    fake: FakeSecOps, *, now: datetime = NOW, **settings: Any
+    fake: FakeSecOps, *, now: datetime = NOW, probed: bool = True, **settings: Any
 ) -> SecOpsCollectorEngine:
-    """An engine searching the fake at ``now``, configured with these settings."""
+    """An engine searching the fake at ``now``, configured with these settings.
+
+    ``probed`` starts it with its access already checked, so that only the cycle's own searches reach the fake.
+    """
     client = SecOpsClient(
         session_with(fake),
         project_id="424430341464",
@@ -39,4 +42,5 @@ def engine_for(
         now=lambda: now,
     )
     engine.configure_engine(SourceConfigFactory.build(**settings))
+    engine.probe_ok = probed
     return engine
