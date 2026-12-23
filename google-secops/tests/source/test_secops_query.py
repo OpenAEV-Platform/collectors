@@ -10,7 +10,6 @@ from pyoaev.apis.inject_expectation.model import (  # type: ignore[import-untype
 from src.source import signature_compat
 from src.source.secops_query import BatchTargets, build_query, time_range
 from tests.factories import (
-    ATTACK_END,
     ATTACK_START,
     MARKER,
     agent_expectation,
