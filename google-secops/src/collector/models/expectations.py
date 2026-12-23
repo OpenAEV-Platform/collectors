@@ -82,6 +82,10 @@ class ExpectationTrace(BaseModel):
     inject_expectation_trace_date: str = Field(
         description="Date when the trace was created (ISO format string)"
     )
+    inject_expectation_trace_metadata: dict[str, Any] | None = Field(
+        default=None,
+        description="Details about the alert behind the trace, such as what matched",
+    )
 
     @field_validator("inject_expectation_trace_expectation")
     @classmethod
@@ -178,7 +182,7 @@ class ExpectationTrace(BaseModel):
             raise ValueError("Trace date cannot be empty")
         return v.strip()
 
-    def to_api_dict(self) -> dict[str, str]:
+    def to_api_dict(self) -> dict[str, Any]:
         """Convert the model to a dictionary suitable for API submission.
 
         This method ensures all values are strings as expected by the API,
@@ -188,30 +192,50 @@ class ExpectationTrace(BaseModel):
             Dict with all values converted to strings.
 
         """
-        return {
+        api_dict: dict[str, Any] = {
             key: str(value) if value is not None else ""
             for key, value in self.model_dump().items()
+            if key != "inject_expectation_trace_metadata"
         }
+        if self.inject_expectation_trace_metadata:
+            api_dict["inject_expectation_trace_metadata"] = (
+                self.inject_expectation_trace_metadata
+            )
+        return api_dict
 
     @classmethod
     def from_result(
-        cls, result: ExpectationResult, collector_id: str, collector_name: str
+        cls,
+        result: ExpectationResult,
+        collector_id: str,
+        collector_name: str,
+        alert: dict[str, Any] | None = None,
     ) -> "ExpectationTrace":
         """
         Produce an ExpectationTrace based on the provided ExpectationResult
-        and collector's ID and name
+        and collector's ID and name, for one of its matched alerts (the first by default).
+        The trace is dated with the alert's own date when it has one.
         """
-        matching_data = result.matched_alerts[0] or {}
+        matching_data = (alert if alert is not None else result.matched_alerts[0]) or {}
         alert_name = matching_data.get("alert_name", f"{collector_name} Alert")
         trace_link = str(matching_data.get("alert_link", ""))
-        trace_date = datetime.now(UTC).replace(microsecond=0)
-        date_str = trace_date.isoformat().replace("+00:00", "Z")
+        alert_date = matching_data.get("alert_date")
+        trace_date = (
+            datetime.fromisoformat(str(alert_date)) if alert_date else datetime.now(UTC)
+        )
+        date_str = (
+            trace_date.astimezone(UTC)
+            .replace(microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
         return cls(
             inject_expectation_trace_expectation=str(result.expectation_id),
             inject_expectation_trace_source_id=str(collector_id),
             inject_expectation_trace_alert_name=alert_name,
             inject_expectation_trace_alert_link=trace_link,
             inject_expectation_trace_date=date_str,
+            inject_expectation_trace_metadata=matching_data.get("metadata"),
         )
 
 
