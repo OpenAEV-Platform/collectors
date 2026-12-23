@@ -131,9 +131,15 @@ class Collect:
             )
             return None
         assets = self._source.assets(pointer.release)
-        if MANIFEST_NAME not in assets:
+        if assets is None:
+            asset = self._source.public_asset(
+                pointer.release, MANIFEST_NAME, MANIFEST_LIMIT
+            )
+        elif MANIFEST_NAME in assets:
+            asset = assets[MANIFEST_NAME]
+        else:
             raise ValueError(f"the release {pointer.release} has no {MANIFEST_NAME}")
-        manifest = self._source.download(assets[MANIFEST_NAME], limit=MANIFEST_LIMIT)
+        manifest = self._source.download(asset, limit=MANIFEST_LIMIT)
         # The manifest's hash first, before reading 20 MiB of what may be anything.
         check_manifest_hash(manifest, pointer)
         document = read_strict_json(manifest, limit=MANIFEST_LIMIT)
@@ -144,7 +150,17 @@ class Collect:
             repository=self._repository,
             channel=self._channel,
         )
-        check_assets(listed.files, {name: asset.size for name, asset in assets.items()})
+        if assets is None:
+            assets = {
+                file.name: self._source.public_asset(
+                    pointer.release, file.name, file.size
+                )
+                for file in listed.files
+            }
+        else:
+            check_assets(
+                listed.files, {name: asset.size for name, asset in assets.items()}
+            )
         files = {}
         for expected in listed.files:
             data = self._source.download(assets[expected.name], limit=expected.size)

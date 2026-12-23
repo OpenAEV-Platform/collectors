@@ -16,14 +16,13 @@ pointer names, and checks it against its manifest before anything reaches the pl
    the collector started: nothing to do (an older one is logged as an error: the channel went
    back). Releases are compared by their numbers, `MAJOR.YYMMDD.N`, each as an integer; the first
    releases, up to `2026.10.29.2`, are named `YYYY.MM.DD.N` and come before every other.
-3. List the release's files, download its `manifest.json`, and check that it is the one the
+3. Download the release's `manifest.json`, and check that it is the one the
    pointer names (its SHA-256), of the repository and channel followed, and that it names a
    `release_approver`: the person who started the release workflow. The collector checks that
    name's form only; nothing proves who it is (see [What is guaranteed](#what-is-guaranteed)).
-4. Check that every file the manifest lists, scenario archives and payload version files, is
-   a file of the release with the listed size, that the release holds nothing else, then
-   download each and check its size and SHA-256. The manifest and the files weigh 512 MiB
-   at most in all.
+4. Download every file the manifest lists, scenario archives and payload version files, and
+   check its size and SHA-256. With a GitHub token, first check that the release holds these
+   files and nothing else. The manifest and the files weigh 512 MiB at most in all.
 5. Hand the release on, whole. A release with any finding is not handed on at all: the run
    logs why and the next run tries again.
 6. Out of dry run, send it to the platform's catalogue in one call, `POST /api/catalog/sync`
@@ -66,10 +65,8 @@ moving while collectors upgrade.
   being copied. Plan the release's size plus a margin of about 256 MiB for the interpreter and
   what it reads (the manifest as a document, the file being downloaded): up to 768 MiB for a
   release at its 512 MiB limit. The image sets no memory limit; if you set one, keep to this.
-- GitHub: no token is needed, the repository is public. Without one, the pointer and the files are
-  read from the repository's public links, and a new release costs one call to the API, which
-  allows 60 an hour for one address. A run that meets the limit stops and says so, and the next
-  one tries again.
+- GitHub: no token is needed, the repository is public. Without one, everything is read from the
+  repository's public links, never from the API, which allows 60 calls an hour for one address.
 
 ## Configuration variables
 

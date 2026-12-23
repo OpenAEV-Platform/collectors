@@ -15,6 +15,7 @@ from scenarios.run import Collect, DryRunSink, VerifiedRelease
 REPOSITORY = "OpenAEV-Platform/scenarios"
 RELEASE = "2026.10.27.1"
 PUBLIC_POINTER = f"/{REPOSITORY}/raw/refs/heads/channels/edge.json"
+API_POINTER = f"/repos/{REPOSITORY}/contents/edge.json?ref=channels"
 PUBLIC_FILES = f"/{REPOSITORY}/releases/download/{RELEASE}"
 ARCHIVE = "0b5c1a6e-4f0e-4b8e-9d2a-1c3e5f7a9b0d-1.0.0.zip"
 PAYLOAD = "process-discovery-ps-1.0.0.json"
@@ -78,11 +79,13 @@ def _publish(
         "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
     }
     fake.json(PUBLIC_POINTER, pointer)
+    fake.json(API_POINTER, pointer)
     assets = []
     base = len(fake.answers) * 10  # each release's assets their own numbers
     for number, (name, data) in enumerate(sorted(files.items()), start=base + 1):
         path = f"/repos/{REPOSITORY}/releases/assets/{number}"
         fake.raw(f"/{REPOSITORY}/releases/download/{release}/{name}", data)
+        fake.raw(path, data)
         assets.append(
             {
                 "name": name,
@@ -93,9 +96,9 @@ def _publish(
     fake.json(f"/repos/{REPOSITORY}/releases/tags/{release}", {"assets": assets})
 
 
-def _collect(fake: FakeGitHub, sink: Any) -> Collect:
+def _collect(fake: FakeGitHub, sink: Any, token: str | None = None) -> Collect:
     source = GitHubSource(
-        f"http://127.0.0.1:{fake.port}", REPOSITORY, None, require_https=False
+        f"http://127.0.0.1:{fake.port}", REPOSITORY, token, require_https=False
     )
     return Collect(
         source,
@@ -134,10 +137,8 @@ def test_a_release_reaches_the_sink_whole_and_once() -> None:
         )
 
 
-def test_without_a_token_a_new_release_costs_one_api_call_and_no_other_run_costs_any() -> (
-    None
-):
-    """GitHub allows an address 60 API calls an hour without a token, whatever the files."""
+def test_without_a_token_no_call_goes_to_the_api() -> None:
+    """GitHub allows an address 60 API calls an hour without a token, and many share one."""
     with fake_github() as fake:
         _publish(fake, _files())
         collect = _collect(fake, Sink())
@@ -145,10 +146,7 @@ def test_without_a_token_a_new_release_costs_one_api_call_and_no_other_run_costs
         collect.run()
         collect.run()
 
-        asked = [path for _, path, _, _ in fake.asked]
-        assert [path for path in asked if path.startswith("/repos/")] == [
-            f"/repos/{REPOSITORY}/releases/tags/{RELEASE}"
-        ]
+        assert not [path for _, path, _, _ in fake.asked if path.startswith("/repos/")]
 
 
 def test_no_pointer_yet_sends_nothing() -> None:
@@ -162,7 +160,6 @@ def test_no_pointer_yet_sends_nothing() -> None:
     "files",
     [
         _files(**{ARCHIVE: b"another archive!!"}),  # same size, another SHA-256
-        _files(**{"extra.txt": b"x"}),
         {"manifest.json": _manifest(), ARCHIVE: ARCHIVE_BYTES},
     ],
 )
@@ -180,6 +177,32 @@ def test_a_release_with_any_finding_sends_nothing_and_is_tried_again(
         _publish(fake, _files())  # the release fixed, under the same pointer
         collect.run()
         assert len(sink.received) == 1
+
+
+def test_with_a_token_a_file_the_manifest_does_not_list_sends_nothing() -> None:
+    """Only the API lists a release's files: without a token, such a file is never read."""
+    with fake_github() as fake:
+        _publish(fake, _files(**{"extra.txt": b"x"}))
+        refused, sent = Sink(), Sink()
+
+        _collect(fake, refused, token="github-token").run()
+        _collect(fake, sent).run()
+
+        assert refused.received == []
+        assert set(sent.received[0].files) == {ARCHIVE, PAYLOAD}
+
+
+def test_with_a_token_a_release_reaches_the_sink_whole() -> None:
+    with fake_github() as fake:
+        _publish(fake, _files())
+        sink = Sink()
+
+        _collect(fake, sink, token="github-token").run()
+
+        assert sink.received[0].files == {
+            ARCHIVE: ARCHIVE_BYTES,
+            PAYLOAD: PAYLOAD_BYTES,
+        }
 
 
 def test_a_manifest_not_strict_json_sends_nothing() -> None:
@@ -237,7 +260,7 @@ def test_a_release_without_its_manifest_sends_nothing() -> None:
         listed["assets"] = [a for a in listed["assets"] if a["name"] != "manifest.json"]
         fake.json(assets_path, listed)
         sink = Sink()
-        _collect(fake, sink).run()
+        _collect(fake, sink, token="github-token").run()
         assert sink.received == []
 
 
@@ -368,7 +391,7 @@ def test_a_release_the_sink_failed_on_is_not_the_newest_handed_on() -> None:
         ]
 
 
-def test_a_rate_limited_run_says_to_set_a_token_and_sends_nothing(
+def test_a_rate_limited_run_says_so_and_sends_nothing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     with fake_github() as fake:
@@ -378,8 +401,7 @@ def test_a_rate_limited_run_says_to_set_a_token_and_sends_nothing(
         )
         sink = Sink()
         with caplog.at_level(logging.ERROR):
-            _collect(fake, sink).run()
+            _collect(fake, sink, token="github-token").run()
 
     assert sink.received == []
     assert "rate limit" in caplog.text
-    assert "SCENARIOS_GITHUB_TOKEN" in caplog.text

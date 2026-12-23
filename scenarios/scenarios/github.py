@@ -1,10 +1,9 @@
 """The channel's pointer and the release's files, read from GitHub. With a token, all of it comes
 from the REST API, which serves a public and a private repository alike. Without one, the
-repository is public, and only the release's list of files comes from the API, which allows 60
-calls an hour without a token; the pointer and the files come from the repository's public
-links, which that limit does not count. Every answer is read bounded; redirects are followed
-by hand, a few at most, over HTTPS only, and the token goes to the API's host alone: an asset's
-download is redirected to GitHub's storage, which must never see it."""
+repository is public, and all of it comes from its public links: the API allows 60 calls an hour
+to an address without a token, and many collectors can share one. Every answer is read bounded;
+redirects are followed by hand, a few at most, over HTTPS only, and the token goes to the API's
+host alone: an asset's download is redirected to GitHub's storage, which must never see it."""
 
 import re
 import threading
@@ -97,8 +96,16 @@ class GitHubSource:
             missing_ok=True,
         )
 
-    def assets(self, release: str) -> dict[str, Asset]:
-        """The files of the release named ``release``, by name."""
+    def public_asset(self, release: str, name: str, size: int) -> Asset:
+        """The file ``name`` of ``release``, at its public link."""
+        link = f"{self._public}/releases/download/{release}/{quote(name, safe='')}"
+        return Asset(name, size, link)
+
+    def assets(self, release: str) -> dict[str, Asset] | None:
+        """The files of the release named ``release``, by name; none without a token, as only
+        the API lists them: the release's manifest then says which files to read."""
+        if not self._token:
+            return None
         url = f"{self._api}/repos/{self._repository}/releases/tags/{release}"
         data = self.follow(
             url, limit=RELEASE_ANSWER_LIMIT, accept="application/vnd.github+json"
@@ -134,10 +141,6 @@ class GitHubSource:
             if not self._asset_url.fullmatch(link):
                 raise SourceError(
                     f"the release {release} has an asset served elsewhere: {name!r}"
-                )
-            if not self._token:
-                link = (
-                    f"{self._public}/releases/download/{release}/{quote(name, safe='')}"
                 )
             assets[name] = Asset(name, size, link)
         return assets
@@ -222,27 +225,20 @@ class GitHubSource:
                     continue
                 if response.status_code == 404 and missing_ok:
                     return None
-                if response.status_code in _RATE_LIMITED and (
-                    response.headers.get("X-RateLimit-Remaining") == "0"
+                if (
+                    self._token
+                    and response.status_code in _RATE_LIMITED
+                    and response.headers.get("X-RateLimit-Remaining") == "0"
                 ):
-                    raise SourceError(self._rate_limited())
+                    raise SourceError(
+                        "GitHub's rate limit is reached for the token: try again later"
+                    )
                 if response.status_code != 200:
                     raise SourceError(f"{where} answered {response.status_code}")
                 return _bounded(
                     response, limit, where, time.monotonic() + DOWNLOAD_DEADLINE
                 )
         raise SourceError(f"too many redirects, over {MAX_REDIRECTS}")
-
-    def _rate_limited(self) -> str:
-        """Why the run stops when GitHub has no call left to give it. Without a token a new
-        release costs one call, of the 60 an hour GitHub gives an address, which others share.
-        """
-        if self._token:
-            return "GitHub's rate limit is reached for the token: try again later"
-        return (
-            "GitHub's rate limit is reached for calls without a token (60 an hour for one "
-            "address): the next run tries again, or set SCENARIOS_GITHUB_TOKEN"
-        )
 
     def _get(self, url: str, headers: dict[str, str]) -> requests.Response:
         """The answer to a GET of ``url``, its body unread. Sent through the transport
