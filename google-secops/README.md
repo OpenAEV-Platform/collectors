@@ -2,7 +2,32 @@
 
 Answers OpenAEV **Detection** expectations from Google SecOps (Chronicle) detections: rule detections (custom, curated, composite) and alerts other tools forward into Google SecOps.
 
-Status: in progress. This version scaffolds the collector: it starts, registers with OpenAEV, and runs an empty cycle. Searches and matching come in the next changes.
+Prevention expectations are never answered: Google SecOps detects, it does not block.
+
+## How it works
+
+Each cycle, the collector takes the pending Detection expectations, the oldest attacks first, in batches of `GOOGLE_SECOPS_EXPECTATION_BATCH_SIZE`, and runs one Google SecOps detection search per batch (`v1 :search`), at most `GOOGLE_SECOPS_MAX_SEARCHES_PER_CYCLE` per cycle. The batches left wait for the next cycle.
+
+A detection matches an expectation when one of its events carries:
+
+1. the attack's OpenAEV identifier, `oaev-implant-<inject>-agent-<agent>`, whole, in a process path or command line; or
+2. without any OpenAEV identifier, the attack's source or target IP address or its target host, at an event time between the attack's start minus `GOOGLE_SECOPS_TIME_WINDOW` and its end plus that margin.
+
+A detection carrying another attack's identifier never matches on address or host.
+
+| Outcome | When |
+|---|---|
+| Detected | A detection matches. One trace per detection: the rule name, the detection's time, a link to the alert, and what matched. |
+| Not Detected | The search was complete, nothing matched, and the attack ended more than `GOOGLE_SECOPS_DETECTION_WAIT` ago. |
+| Pending | Otherwise, and whenever a search fails, is refused, is rate-limited or returns fewer rows than announced: a failed look is never a miss. The log says why. |
+
+## Access
+
+The collector signs in with a service account: its key (`GOOGLE_SECOPS_SERVICE_ACCOUNT_KEY`), or by impersonating it (`GOOGLE_SECOPS_IMPERSONATE_SERVICE_ACCOUNT`) with the credentials of the environment it runs in. It only reads.
+
+Google's IAM documentation lists the search permission in the Chronicle API Viewer role (`roles/chronicle.viewer`). Before its first cycle, the collector checks its access with a one-minute search and logs the permission Google SecOps reports as missing; it writes no result until the check passes.
+
+Google SecOps records the collector's searches in its Data Access audit logs once they are enabled for the Chronicle API.
 
 ## Configuration
 
