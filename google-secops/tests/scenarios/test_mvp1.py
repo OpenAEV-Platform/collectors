@@ -5,6 +5,8 @@ chunk that makes it pass: when that chunk lands, the test body is written and th
 that passes while still marked fails the suite.
 """
 
+import logging
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -23,14 +25,18 @@ from tests.factories import (
     detection,
     events,
     injector_expectation,
+    load,
     marker,
+    prevention_expectation,
     results_page,
     same_endpoint_pair,
     with_identifier,
     with_network,
     without_identifier,
 )
-from tests.fake_secops import FakeSecOps
+from tests.fake_secops import Failure, FakeSecOps
+
+AFTER_THE_WAIT = ATTACK_END + timedelta(hours=3)
 
 
 def network_detection(**network: Any) -> dict[str, Any]:
@@ -64,12 +70,13 @@ def test_a_detection_carries_the_marker(fake_secops: FakeSecOps) -> None:
     ]
 
 
-@pending("C7", "verdicts")
-def test_prevention_expectations_are_never_answered() -> None:
+def test_prevention_expectations_are_never_answered(fake_secops: FakeSecOps) -> None:
     """Given a pending Prevention expectation,
     when a cycle runs, even with a detection carrying its identifier,
     then no result is written for it and no search is made for it."""
-    raise NotImplementedError
+    engine = engine_for(fake_secops, now=AFTER_THE_WAIT)
+    assert engine._process_batch([prevention_expectation()]) == []
+    assert fake_secops.calls == []
 
 
 @pytest.mark.parametrize(
@@ -180,37 +187,56 @@ def test_two_attacks_on_one_endpoint_both_match(fake_secops: FakeSecOps) -> None
     }
 
 
-@pending("C7", "a later cycle")
-def test_positive_answer_arriving_in_a_later_cycle() -> None:
+def test_positive_answer_arriving_in_a_later_cycle(fake_secops: FakeSecOps) -> None:
     """Given a cycle that found nothing for an expectation,
     when a matching detection appears before the wait has passed,
     then a later cycle marks it Detected."""
-    raise NotImplementedError
+    expectation = agent_expectation()
+    fake_secops.serve_pages(load("searched_results_empty.json"))
+    assert engine_for(fake_secops)._process_batch([expectation]) == []
+
+    fake_secops.serve_pages(results_page([detection()]))
+    results = engine_for(fake_secops)._process_batch([expectation])
+    assert [r.to_result_text() for r in results] == ["Detected"]
 
 
 # ---- A failed or blind look never produces a negative --------------------------------------------------------
 
 
-@pending("C7", "failures leave expectations pending")
-@pytest.mark.parametrize(
-    "cause",
-    [
-        "unreachable",
-        "server error",
-        "401",
-        "403",
-        "429",
-        "search failed",
-        "session expired",
-        "partial result",
-    ],
-)
-def test_secops_cannot_answer(cause: str) -> None:
-    """Given pending Detection expectations,
+FAILURES: dict[str, Callable[[FakeSecOps], object]] = {
+    "unreachable": lambda f: f.fail("submit", Failure(refuse=True)),
+    "server error": lambda f: f.fail(
+        "submit", Failure(500, "errors/500_internal.json")
+    ),
+    "401": lambda f: f.fail("submit", Failure(401, "errors/401_unauthenticated.json")),
+    "403": lambda f: f.fail(
+        "submit", Failure(403, "errors/403_permission_denied.json")
+    ),
+    "429": lambda f: f.fail(
+        "submit", Failure(429, "errors/429_resource_exhausted.json")
+    ),
+    "search failed": lambda f: f.polls.extendleft([load("operation_error.json")]),
+    "session expired": lambda f: f.fail(
+        "page", Failure(404, "errors/404_session_expired.json")
+    ),
+    "partial result": lambda f: f.serve_pages(results_page([], total=2)),
+}
+
+
+@pytest.mark.parametrize("cause", FAILURES)
+def test_secops_cannot_answer(
+    fake_secops: FakeSecOps, cause: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Given pending Detection expectations, long past the wait,
     when the search that covers them fails,
-    then they stay pending, no result is written, and the reason is logged.
-    """
-    raise NotImplementedError
+    then they stay pending, no result is written, and the reason is logged."""
+    fake_secops.polls.clear()
+    fake_secops.polls.append(load("operation_done.json"))
+    FAILURES[cause](fake_secops)
+    engine = engine_for(fake_secops, now=AFTER_THE_WAIT)
+    with caplog.at_level(logging.WARNING):
+        assert engine._process_batch([agent_expectation(), agent_expectation()]) == []
+    assert "2 expectation(s) left pending" in caplog.text
 
 
 @pending("C2", "missing access")
@@ -224,20 +250,28 @@ def test_missing_access_is_reported() -> None:
 # ---- Waiting for SecOps before concluding anything ------------------------------------------------------------
 
 
-@pending("C7", "the wait")
-def test_clean_miss_before_the_grace_window() -> None:
+def test_clean_miss_before_the_grace_window(fake_secops: FakeSecOps) -> None:
     """Given complete searches with no match,
     when the attack's end plus the wait has not passed,
     then the expectation stays pending."""
-    raise NotImplementedError
+    fake_secops.serve_pages(load("searched_results_empty.json"))
+    just_before = ATTACK_END + timedelta(hours=2) - timedelta(seconds=1)
+    engine = engine_for(fake_secops, now=just_before)
+    assert engine._process_batch([agent_expectation()]) == []
 
 
-@pending("C7", "Not Detected")
-def test_not_detected_after_the_wait() -> None:
+def test_not_detected_after_the_wait(fake_secops: FakeSecOps) -> None:
     """Given complete searches since the attack's start with no match,
     when the attack's end plus the wait has passed,
     then the expectation is marked Not Detected."""
-    raise NotImplementedError
+    fake_secops.serve_pages(load("searched_results_empty.json"))
+    expectation = agent_expectation()
+    results = engine_for(
+        fake_secops, now=ATTACK_END + timedelta(hours=2)
+    )._process_batch([expectation])
+    assert [(r.expectation_id, r.to_result_text()) for r in results] == [
+        (str(expectation.inject_expectation_id), "Not Detected")
+    ]
 
 
 # ---- Coverage ------------------------------------------------------------------------------------------------

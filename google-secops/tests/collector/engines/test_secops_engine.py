@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.source.secops_query import BatchTargets, build_query
-from tests.engines import engine_for
+from tests.engines import NOW, engine_for
 from tests.factories import (
     ATTACK_START,
     agent_expectation,
@@ -31,7 +31,7 @@ def test_a_batch_is_searched_once_with_its_query_and_window(
     assert fake_secops.queries() == [build_query(BatchTargets.of(batch))]
     assert fake_secops.calls[0].body["timeRange"] == {
         "startTime": (ATTACK_START - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "endTime": "2026-12-07T18:00:00Z",
+        "endTime": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
 
