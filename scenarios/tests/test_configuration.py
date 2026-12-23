@@ -32,7 +32,7 @@ def test_the_defaults_follow_edge_of_the_repository_every_hour(
     assert config.get("scenarios_github_api_url") == "https://api.github.com"
     assert config.get("scenarios_github_token") is None
     assert config.get("collector_period") == 3600
-    assert config.get("scenarios_dry_run") is True
+    assert config.get("scenarios_dry_run") is False
 
 
 def test_the_source_is_set_from_the_environment(

@@ -24,7 +24,7 @@ def _daemon(monkeypatch: pytest.MonkeyPatch, **extra: str) -> OpenAEVScenarios:
 
 
 def test_the_daemon_runs_the_collection_dry(monkeypatch: pytest.MonkeyPatch) -> None:
-    daemon = _daemon(monkeypatch)
+    daemon = _daemon(monkeypatch, SCENARIOS_DRY_RUN="true")
     runs: list[str] = []
     monkeypatch.setattr(daemon._collect, "run", lambda: runs.append("run"))
 
@@ -42,10 +42,10 @@ def test_the_daemon_runs_the_collection_dry(monkeypatch: pytest.MonkeyPatch) -> 
         ({"OPENAEV_TENANT_ID": TENANT}, f"/api/tenants/{TENANT}/catalog/sync"),
     ],
 )
-def test_out_of_dry_run_the_daemon_sends_to_the_platform_s_catalogue(
+def test_by_default_the_daemon_sends_to_the_platform_s_catalogue(
     monkeypatch: pytest.MonkeyPatch, tenant: dict[str, str], path: str
 ) -> None:
-    daemon = _daemon(monkeypatch, SCENARIOS_DRY_RUN="false", **tenant)
+    daemon = _daemon(monkeypatch, **tenant)
 
     sink = daemon._collect.sink
     assert isinstance(sink, PlatformSink)

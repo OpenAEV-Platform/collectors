@@ -49,9 +49,9 @@ CATALOG_ENV = "OPENAEV_CATALOG"
 CATALOG_FILE = "openaev-api/src/main/resources/catalog/catalog-integrators.json"
 FETCH_TIMEOUT_SECONDS = 30
 # Directories with a manifest that are not published in the catalog: the collector
-# template and the scenarios follower. Every other collector must have its entry, so a new
-# collector cannot ship without the catalog entry the platform deploys it from.
-NOT_IN_CATALOG = {"openaev_template", "openaev_scenarios"}
+# template. Every other collector must have its entry, so a new collector cannot ship
+# without the catalog entry the platform deploys it from.
+NOT_IN_CATALOG = {"openaev_template"}
 FETCH_ATTEMPTS = 3
 
 # Settings that pyoaev's base models (or the platform) define for every collector: they
