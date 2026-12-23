@@ -39,6 +39,17 @@ class Failure:
     status: int | None = None
     fixture: str | None = None
     refuse: bool = False
+    times: int | None = None
+    """How many calls fail before the step answers again; ``None`` fails every call."""
+
+    def strikes(self) -> bool:
+        """Whether this call fails, counting it down when the failure is transient."""
+        if self.times is None:
+            return True
+        if self.times == 0:
+            return False
+        self.times -= 1
+        return True
 
 
 @dataclass
@@ -89,6 +100,8 @@ class FakeSecOps(BaseAdapter):
         )
         step = self._step(request.method or "", url.path)
         failure = self.failures.get(step)
+        if failure and not failure.strikes():
+            failure = None
         if failure and failure.refuse:
             raise requests.ConnectionError(f"Connection refused: {url.netloc}")
         if failure and failure.status:
