@@ -165,11 +165,13 @@ class TestTraceUploader(unittest.TestCase):
             result1,
             self.trace_uploader.collector_id,
             self.trace_uploader.collector_name,
+            alert=result1.matched_alerts[0],
         )
         m_expectationtrace.from_result.assert_any_call(
             result2,
             self.trace_uploader.collector_id,
             self.trace_uploader.collector_name,
+            alert=result2.matched_alerts[0],
         )
         self.assertEqual(traces, [exptrace1, exptrace2])
         self.assertEqual(skipped_count, 0)
@@ -196,6 +198,7 @@ class TestTraceUploader(unittest.TestCase):
             result1,
             self.trace_uploader.collector_id,
             self.trace_uploader.collector_name,
+            alert=result1.matched_alerts[0],
         )
         self.assertEqual(traces, [exptrace1])
         self.assertEqual(skipped_count, 1)

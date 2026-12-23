@@ -12,8 +12,10 @@ from tests.engines import NOW, engine_for
 from tests.factories import (
     ATTACK_START,
     agent_expectation,
+    detection,
     load,
     prevention_expectation,
+    results_page,
 )
 from tests.fake_secops import Failure, FakeSecOps
 
@@ -210,3 +212,72 @@ def test_prevention_expectations_take_no_place_in_a_batch(
     engine = engine_for(fake_secops, expectation_batch_size=1)
     run_cycle(engine, [prevention_expectation(), attack(10)])
     assert len(fake_secops.queries()) == 1
+
+
+# ---- traces --------------------------------------------------------------------------------------------------
+
+CONSOLE = "https://flgrnx.backstory.chronicle.security"
+
+
+def test_the_trace_of_an_alerting_detection_links_to_the_alert(
+    fake_secops: FakeSecOps,
+) -> None:
+    alert = (
+        engine_for(fake_secops)
+        ._process_batch([agent_expectation()])[0]
+        .matched_alerts[0]
+    )
+    assert (
+        alert["alert_link"]
+        == f"{CONSOLE}/alert?alertId=de_11b41b06-d240-608b-eb4e-adaf4867bb61"
+    )
+    assert alert["alert_date"] == "2026-12-07T14:47:29+00:00"
+    assert alert["metadata"] == {
+        "matched_on": "parent_process_name",
+        "matched_value": agent_expectation().inject_expectation_signatures[0].value,
+        "detection_id": "de_11b41b06-d240-608b-eb4e-adaf4867bb61",
+        "detection_type": "RULE_DETECTION",
+    }
+
+
+def test_the_trace_of_a_silent_rule_links_to_its_detections(
+    fake_secops: FakeSecOps,
+) -> None:
+    raw = detection("rule_detection_not_alerting")
+    fake_secops.serve_pages(results_page([raw]))
+    alert = (
+        engine_for(fake_secops)
+        ._process_batch([agent_expectation()])[0]
+        .matched_alerts[0]
+    )
+    rule = raw["detection"][0]["ruleId"]
+    assert alert["alert_link"] == (
+        f"{CONSOLE}/ruleDetections?ruleId={rule}&selectedParentDetectionId={raw['id']}"
+    )
+    assert len(alert["alert_link"]) < 2000
+
+
+def test_traces_are_sent_before_verdicts(fake_secops: FakeSecOps) -> None:
+    order = MagicMock()
+    engine = engine_for(fake_secops)
+    engine._fetch_expectations = lambda: [agent_expectation()]
+    engine.trace_uploader = order.traces
+    engine.expectation_uploader = order.verdicts
+    engine.run_engine()
+    assert [c[0] for c in order.mock_calls] == [
+        "traces.upload_data",
+        "verdicts.upload_data",
+    ]
+
+
+def test_no_verdict_is_sent_when_its_trace_could_not_be(
+    fake_secops: FakeSecOps,
+) -> None:
+    engine = engine_for(fake_secops)
+    engine._fetch_expectations = lambda: [agent_expectation()]
+    engine.trace_uploader = MagicMock()
+    engine.trace_uploader.upload_data.side_effect = RuntimeError("platform down")
+    engine.expectation_uploader = MagicMock()
+    with pytest.raises(Exception):
+        engine.run_engine()
+    engine.expectation_uploader.upload_data.assert_not_called()

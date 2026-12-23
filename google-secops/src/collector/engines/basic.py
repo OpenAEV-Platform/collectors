@@ -331,13 +331,15 @@ class BasicCollectorEngine:
                 f"{self.current_summary.unprocessed} skipped"
             )
 
-            # upload expectations using results
-            self.logger.debug(f"{LOG_PREFIX} Updating expectations in OpenAEV...")
-            self.expectation_uploader.upload_data(results)
-
-            # upload expectation traces using results
+            # upload expectation traces first: an answered expectation is no longer
+            # pending, so a trace lost after its verdict would never be sent again,
+            # while a trace sent twice is stored once by the platform
             self.logger.debug(f"{LOG_PREFIX} Creating and submitting traces...")
             self.trace_uploader.upload_data(results)
+
+            # then upload expectations using results
+            self.logger.debug(f"{LOG_PREFIX} Updating expectations in OpenAEV...")
+            self.expectation_uploader.upload_data(results)
 
         except KeyboardInterrupt, SystemExit:  # per batch processing cycle
             self.logger.info(f"{LOG_PREFIX} Collector stopping...")
