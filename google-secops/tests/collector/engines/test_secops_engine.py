@@ -2,6 +2,7 @@
 
 import logging
 from datetime import timedelta
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -131,3 +132,81 @@ def test_a_detection_carrying_the_identifier_marks_its_expectation_detected(
 def test_no_detection_gives_no_result_yet(fake_secops: FakeSecOps) -> None:
     fake_secops.serve_pages(load("searched_results_empty.json"))
     assert engine_for(fake_secops)._process_batch([agent_expectation()]) == []
+
+
+# ---- quota and coverage --------------------------------------------------------------------------------------
+
+
+def run_cycle(engine: Any, expectations: list[Any]) -> None:
+    """One cycle over these pending expectations, uploads stubbed."""
+    engine._fetch_expectations = lambda: list(expectations)
+    engine.expectation_uploader = MagicMock()
+    engine.trace_uploader = MagicMock()
+    engine.run_engine()
+
+
+def attack(minutes_ago: int) -> Any:
+    start = ATTACK_START - timedelta(minutes=minutes_ago)
+    return agent_expectation(
+        f"oaev-implant-{minutes_ago}-agent-a",
+        target_ip=None,
+        target_host=None,
+        start=start,
+        end=start + timedelta(minutes=1),
+    )
+
+
+def test_the_oldest_attacks_are_searched_first(fake_secops: FakeSecOps) -> None:
+    engine = engine_for(fake_secops, expectation_batch_size=1)
+    run_cycle(engine, [attack(10), attack(30), attack(20)])
+    order = [q.split("/")[1] for q in fake_secops.queries()]
+    assert order == [
+        "oaev-implant-30-agent-a",
+        "oaev-implant-20-agent-a",
+        "oaev-implant-10-agent-a",
+    ]
+
+
+def test_no_more_searches_than_the_cap_per_cycle(
+    fake_secops: FakeSecOps, caplog: pytest.LogCaptureFixture
+) -> None:
+    engine = engine_for(fake_secops, expectation_batch_size=1, max_searches_per_cycle=2)
+    with caplog.at_level(logging.INFO):
+        run_cycle(engine, [attack(10), attack(30), attack(20)])
+    assert len(fake_secops.queries()) == 2
+    assert "1 expectation(s) wait for the next cycle" in caplog.text
+
+
+def test_the_cap_counts_the_splits(fake_secops: FakeSecOps) -> None:
+    batch = [attack(i) for i in range(4)]
+    fake_secops.max_query_length = len(build_query(BatchTargets.of(batch[:2])))
+    engine = engine_for(fake_secops, max_searches_per_cycle=2)
+    run_cycle(engine, batch)
+    assert len(fake_secops.queries()) == 2
+
+
+def test_the_cap_starts_again_each_cycle(fake_secops: FakeSecOps) -> None:
+    engine = engine_for(fake_secops, expectation_batch_size=1, max_searches_per_cycle=1)
+    run_cycle(engine, [attack(10), attack(20)])
+    run_cycle(engine, [attack(10)])
+    assert len(fake_secops.queries()) == 2
+
+
+def test_a_persistent_429_ends_the_cycle(
+    fake_secops: FakeSecOps, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake_secops.fail("submit", Failure(429, "errors/429_resource_exhausted.json"))
+    engine = engine_for(fake_secops, expectation_batch_size=1)
+    with caplog.at_level(logging.INFO):
+        run_cycle(engine, [attack(10), attack(20), attack(30)])
+    submits = [c for c in fake_secops.calls if c.path.endswith(":search")]
+    assert len(submits) == 1 + engine.search.client.retries
+    assert "2 expectation(s) wait for the next cycle" in caplog.text
+
+
+def test_prevention_expectations_take_no_place_in_a_batch(
+    fake_secops: FakeSecOps,
+) -> None:
+    engine = engine_for(fake_secops, expectation_batch_size=1)
+    run_cycle(engine, [prevention_expectation(), attack(10)])
+    assert len(fake_secops.queries()) == 1

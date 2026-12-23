@@ -7,6 +7,10 @@ as too long is split in two, down to one expectation. A search that fails leaves
 a failed look is never a miss. An expectation no detection matches stays pending until its attack ended
 longer ago than the wait; only a complete search after that marks it Not Detected. Prevention expectations
 are never searched nor answered.
+
+Each cycle runs at most ``GOOGLE_SECOPS_MAX_SEARCHES_PER_CYCLE`` searches, splits included, the oldest attacks
+first since they expire first; a search still rate-limited after the retries ends the cycle. The batches
+left wait for the next cycle.
 """
 
 from collections.abc import Callable
@@ -20,7 +24,12 @@ from pyoaev.apis.inject_expectation.model import (  # type: ignore[import-untype
 from src.collector.engines.basic import BasicCollectorEngine
 from src.collector.models.expectations import ExpectationResult
 from src.collector.types.collector import ExpectationsList, SourceConfig
-from src.source.secops_client import SecOpsBadRequest, SecOpsClient, SecOpsError
+from src.source.secops_client import (
+    SecOpsBadRequest,
+    SecOpsClient,
+    SecOpsError,
+    SecOpsRateLimited,
+)
 from src.source.secops_matcher import SecOpsDetection
 from src.source.secops_query import (
     BatchTargets,
@@ -48,12 +57,38 @@ class SecOpsCollectorEngine(BasicCollectorEngine):
         super().__init__(*args, **kwargs)
         self.search = search
         self.now = now
+        self.searches_left = 0
+        self.waiting = 0
 
     def configure_engine(self, config: SourceConfig, batching: bool = True) -> None:
         """Configure with batching always on, and the search of the configured instance."""
         super().configure_engine(config, batching=True)
+        self.searches_left = config.max_searches_per_cycle
         if self.search is None:
             self.search = SecOpsSearch(SecOpsClient.from_config(config))
+
+    def fetch_and_filter_expectations(self) -> ExpectationsList:
+        """The pending Detection expectations, the oldest attacks first: they expire first."""
+        expectations = super().fetch_and_filter_expectations()
+        detections = [e for e in expectations if isinstance(e, DetectionExpectation)]
+        return sorted(
+            detections,
+            key=lambda e: signature_date(e, "start_date")
+            or datetime.max.replace(tzinfo=UTC),
+        )
+
+    def run_engine(self) -> None:
+        """One cycle, within ``GOOGLE_SECOPS_MAX_SEARCHES_PER_CYCLE`` searches."""
+        self.searches_left = self.config.max_searches_per_cycle
+        self.waiting = 0
+        try:
+            super().run_engine()
+        finally:
+            if self.waiting:
+                self.logger.info(
+                    f"{LOG_PREFIX} Search budget of the cycle used up: "
+                    f"{self.waiting} expectation(s) wait for the next cycle"
+                )
 
     def _process_batch(self, batch: ExpectationsList) -> list[ExpectationResult]:
         expected = [e for e in batch if isinstance(e, DetectionExpectation)]
@@ -74,6 +109,10 @@ class SecOpsCollectorEngine(BasicCollectorEngine):
                 f"{LOG_PREFIX} {len(batch)} expectation(s) carry no identifier, address or host: left pending"
             )
             return []
+        if self.searches_left <= 0:
+            self.waiting += len(batch)
+            return []
+        self.searches_left -= 1
         start, end = time_range(targets, self.config.time_window, self.now())
         try:
             assert self.search is not None
@@ -87,6 +126,10 @@ class SecOpsCollectorEngine(BasicCollectorEngine):
                 f"{LOG_PREFIX} Query refused ({error}), splitting {len(batch)} expectations in two"
             )
             return self._search(batch[:half]) + self._search(batch[half:])
+        except SecOpsRateLimited as error:
+            self._left_pending(batch, error)
+            self.searches_left = 0
+            return []
         except SecOpsError as error:
             self._left_pending(batch, error)
             return []
