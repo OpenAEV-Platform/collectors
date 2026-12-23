@@ -60,6 +60,8 @@ class FakeSecOps(BaseAdapter):
     pages: dict[str | None, dict[str, Any]] = field(default_factory=dict)
     failures: dict[str, Failure] = field(default_factory=dict)
     calls: list[Call] = field(default_factory=list)
+    max_query_length: int | None = None
+    """Refuse longer queries with 400 ``INVALID_ARGUMENT``, as Google refuses a query too long."""
 
     def __post_init__(self) -> None:
         super().__init__()
@@ -107,6 +109,10 @@ class FakeSecOps(BaseAdapter):
         if failure and failure.status:
             return self._response(request, failure.status, load(failure.fixture or ""))
         if step == "submit":
+            if self.max_query_length and len(body["query"]) > self.max_query_length:
+                return self._response(
+                    request, 400, load("errors/400_invalid_argument.json")
+                )
             return self._response(request, 200, load("search_submit.json"))
         if step == "poll":
             operation = self.polls.popleft() if len(self.polls) > 1 else self.polls[0]

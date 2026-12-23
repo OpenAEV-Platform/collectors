@@ -29,11 +29,18 @@ API_VERSION = "v1"
 
 
 class SecOpsError(Exception):
-    """A call to Google SecOps that failed; ``status`` is the HTTP status, ``None`` without an answer."""
+    """A call to Google SecOps that failed.
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    ``status`` is the HTTP status, ``None`` without an answer; ``code`` is Google's status, such as
+    ``INVALID_ARGUMENT``, when the answer gives one.
+    """
+
+    def __init__(
+        self, message: str, status: int | None = None, code: str | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 class SecOpsUnreachable(SecOpsError):
@@ -52,9 +59,13 @@ class SecOpsPermissionDenied(SecOpsError):
     """The service account lacks a permission (403); ``permission`` names it when Google SecOps does."""
 
     def __init__(
-        self, message: str, status: int | None = 403, permission: str | None = None
+        self,
+        message: str,
+        status: int | None = 403,
+        permission: str | None = None,
+        code: str | None = None,
     ) -> None:
-        super().__init__(message, status)
+        super().__init__(message, status, code)
         self.permission = permission
 
 
@@ -199,10 +210,10 @@ def _error(response: requests.Response) -> SecOpsError:
         )
         if permission:
             message = f"{message} (missing permission: {permission})"
-        return SecOpsPermissionDenied(message, status, permission)
+        return SecOpsPermissionDenied(message, status, permission, error.get("status"))
     kind: type[SecOpsError] = {
         401: SecOpsUnauthenticated,
         404: SecOpsNotFound,
         429: SecOpsRateLimited,
     }.get(status, SecOpsServerError if status >= 500 else SecOpsBadRequest)
-    return kind(message, status)
+    return kind(message, status, error.get("status"))
