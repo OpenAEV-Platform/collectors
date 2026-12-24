@@ -10,11 +10,12 @@ are never searched nor answered.
 
 Each cycle runs at most ``GOOGLE_SECOPS_MAX_SEARCHES_PER_CYCLE`` searches, splits included, the oldest attacks
 first since they expire first; a search still rate-limited after the retries ends the cycle. The batches
-left wait for the next cycle.
+left wait for the next cycle. Before its first cycle, and at each cycle until it succeeds, the engine checks its
+access with a one-minute search, outside that budget, and logs the permission or the error that stops it.
 """
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
@@ -29,6 +30,7 @@ from src.source.secops_client import (
     SecOpsBadRequest,
     SecOpsClient,
     SecOpsError,
+    SecOpsPermissionDenied,
     SecOpsRateLimited,
 )
 from src.source.secops_matcher import SecOpsDetection
@@ -44,6 +46,9 @@ from src.source.secops_search import SecOpsSearch
 LOG_PREFIX = "[SecOpsCollectorEngine]"
 
 Detection = dict[str, Any]
+
+PROBE_QUERY = 'detection.id != ""'
+PROBE_WINDOW = timedelta(minutes=1)
 
 
 class SecOpsCollectorEngine(BasicCollectorEngine):
@@ -61,6 +66,7 @@ class SecOpsCollectorEngine(BasicCollectorEngine):
         self.now = now
         self.searches_left = 0
         self.waiting = 0
+        self.probe_ok = False
 
     def configure_engine(self, config: SourceConfig, batching: bool = True) -> None:
         """Configure with batching always on, and the search of the configured instance."""
@@ -79,8 +85,36 @@ class SecOpsCollectorEngine(BasicCollectorEngine):
             or datetime.max.replace(tzinfo=UTC),
         )
 
+    def probe(self) -> bool:
+        """Check the access with a one-minute search; say what is missing when it fails."""
+        now = self.now()
+        try:
+            assert self.search is not None
+            self.search.run(PROBE_QUERY, now - PROBE_WINDOW, now)
+        except SecOpsPermissionDenied as error:
+            missing = error.permission or "a permission Google SecOps does not name"
+            self.logger.error(
+                f"{LOG_PREFIX} Google SecOps refused the search: the service account lacks {missing}. "
+                f"No result written; checked again next cycle. ({error})"
+            )
+            return False
+        except SecOpsError as error:
+            self.logger.error(
+                f"{LOG_PREFIX} Google SecOps probe failed, no result written; checked again next cycle: "
+                f"{type(error).__name__}: {error}"
+            )
+            return False
+        self.logger.info(
+            f"{LOG_PREFIX} Google SecOps reached: {self.search.client.instance}"
+        )
+        return True
+
     def run_engine(self) -> None:
-        """One cycle, within ``GOOGLE_SECOPS_MAX_SEARCHES_PER_CYCLE`` searches."""
+        """One cycle, within ``GOOGLE_SECOPS_MAX_SEARCHES_PER_CYCLE`` searches, once the access is checked."""
+        if not self.probe_ok:
+            self.probe_ok = self.probe()
+            if not self.probe_ok:
+                return
         self.searches_left = self.config.max_searches_per_cycle
         self.waiting = 0
         try:

@@ -1,8 +1,7 @@
-"""MVP 1 scenarios (Detection), as pending tests.
+"""MVP 1 scenarios (Detection), end to end through the engine.
 
-One test per scenario the collector's first release must pass. Each is marked ``xfail(strict=True)`` with the
-chunk that makes it pass: when that chunk lands, the test body is written and the mark removed, and a scenario
-that passes while still marked fails the suite.
+One test per scenario the collector's first release must pass, each driving the engine against the fake
+Google SecOps.
 """
 
 import logging
@@ -89,13 +88,6 @@ def network_detection(**network: Any) -> dict[str, Any]:
         event.pop("principal", None)
         event.pop("target", None)
     return with_network(raw, **network)
-
-
-def pending(chunk: str, what: str):  # type: ignore[no-untyped-def]
-    """Mark a scenario as waiting for its chunk."""
-    return pytest.mark.xfail(
-        reason=f"{chunk}: {what}", strict=True, raises=NotImplementedError
-    )
 
 
 # ---- Detection expectations are answered from SecOps detections ---------------------------------------------
@@ -282,12 +274,22 @@ def test_secops_cannot_answer(
     assert "2 expectation(s) left pending" in caplog.text
 
 
-@pending("C2", "missing access")
-def test_missing_access_is_reported() -> None:
+def test_missing_access_is_reported(
+    fake_secops: FakeSecOps, caplog: pytest.LogCaptureFixture
+) -> None:
     """Given a service account that lacks an access,
     when the collector starts,
     then it reports which access is missing and writes no result."""
-    raise NotImplementedError
+    fake_secops.fail("submit", Failure(403, "errors/403_permission_denied.json"))
+    engine = engine_for(fake_secops, now=AFTER_THE_WAIT, probed=False)
+    engine._fetch_expectations = lambda: [agent_expectation()]  # type: ignore[method-assign]
+    engine.expectation_uploader = MagicMock()
+    engine.trace_uploader = MagicMock()
+    with caplog.at_level(logging.ERROR):
+        engine.run_engine()
+    assert "lacks chronicle.searchQueries.search" in caplog.text
+    engine.expectation_uploader.upload_data.assert_not_called()
+    engine.trace_uploader.upload_data.assert_not_called()
 
 
 # ---- Waiting for SecOps before concluding anything ------------------------------------------------------------

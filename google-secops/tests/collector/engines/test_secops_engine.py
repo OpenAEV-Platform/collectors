@@ -281,3 +281,62 @@ def test_no_verdict_is_sent_when_its_trace_could_not_be(
     with pytest.raises(Exception):
         engine.run_engine()
     engine.expectation_uploader.upload_data.assert_not_called()
+
+
+# ---- probe ---------------------------------------------------------------------------------------------------
+
+
+def test_the_probe_runs_once_before_the_first_cycle(fake_secops: FakeSecOps) -> None:
+    engine = engine_for(fake_secops, probed=False)
+    run_cycle(engine, [attack(10)])
+    run_cycle(engine, [attack(10)])
+    probes = [q for q in fake_secops.queries() if q == 'detection.id != ""']
+    assert len(probes) == 1
+    assert fake_secops.calls[0].body["timeRange"] == {
+        "startTime": (NOW - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "endTime": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def test_the_probe_is_not_counted_in_the_budget(fake_secops: FakeSecOps) -> None:
+    engine = engine_for(fake_secops, max_searches_per_cycle=1, probed=False)
+    run_cycle(engine, [attack(10)])
+    assert len(fake_secops.queries()) == 2
+
+
+def test_a_failed_probe_skips_the_cycle_and_is_tried_again(
+    fake_secops: FakeSecOps, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake_secops.fail(
+        "submit", Failure(403, "errors/403_permission_denied.json", times=1)
+    )
+    engine = engine_for(fake_secops, probed=False)
+    with caplog.at_level(logging.ERROR):
+        run_cycle(engine, [attack(10)])
+    assert len(fake_secops.queries()) == 1
+    engine.expectation_uploader.upload_data.assert_not_called()
+    assert "chronicle.searchQueries.search" in caplog.text
+
+    run_cycle(engine, [attack(10)])
+    assert len(fake_secops.queries()) == 3
+
+
+@pytest.mark.parametrize(
+    ("failure", "said"),
+    [
+        (Failure(401, "errors/401_unauthenticated.json"), "HTTP 401"),
+        (Failure(500, "errors/500_internal.json"), "HTTP 500"),
+        (Failure(refuse=True), "unreachable"),
+    ],
+)
+def test_a_failed_probe_says_why(
+    fake_secops: FakeSecOps,
+    caplog: pytest.LogCaptureFixture,
+    failure: Failure,
+    said: str,
+) -> None:
+    fake_secops.fail("submit", failure)
+    engine = engine_for(fake_secops, probed=False)
+    with caplog.at_level(logging.ERROR):
+        run_cycle(engine, [attack(10)])
+    assert said in caplog.text
