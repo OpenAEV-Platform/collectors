@@ -191,6 +191,7 @@ def test_each_error_maps_to_its_type(
     with pytest.raises(error) as raised:
         client.post(SEARCH, BODY)
     assert raised.value.status == status
+    assert raised.value.code == load(fixture)["error"]["status"]
     assert load(fixture)["error"]["message"] in str(raised.value)
 
 

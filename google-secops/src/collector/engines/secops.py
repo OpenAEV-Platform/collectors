@@ -1,0 +1,99 @@
+"""The Google SecOps engine: one detection search per batch of expectations.
+
+The template's engine fetches the source's data once, without knowing the expectations. Google SecOps is
+searched by what the expectations carry, so this engine gives each batch its own search: the batch's
+identifiers, addresses and hosts, from its earliest start minus the margin up to now. A query Google refuses
+as too long is split in two, down to one expectation. A search that fails leaves its expectations pending:
+a failed look is never a miss.
+"""
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from pyoaev.apis.inject_expectation.model import (  # type: ignore[import-untyped]
+    DetectionExpectation,
+)
+
+from src.collector.engines.basic import BasicCollectorEngine
+from src.collector.models.expectations import ExpectationResult
+from src.collector.types.collector import ExpectationsList, SourceConfig
+from src.source.secops_client import SecOpsBadRequest, SecOpsClient, SecOpsError
+from src.source.secops_query import BatchTargets, build_query, time_range
+from src.source.secops_search import SecOpsSearch
+
+LOG_PREFIX = "[SecOpsCollectorEngine]"
+
+Detection = dict[str, Any]
+
+
+class SecOpsCollectorEngine(BasicCollectorEngine):
+    """Answers Detection expectations from Google SecOps detection searches, batch by batch."""
+
+    def __init__(
+        self,
+        *args: Any,
+        search: SecOpsSearch | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self.search = search
+        self.now = now
+
+    def configure_engine(self, config: SourceConfig, batching: bool = True) -> None:
+        """Configure with batching always on, and the search of the configured instance."""
+        super().configure_engine(config, batching=True)
+        if self.search is None:
+            self.search = SecOpsSearch(SecOpsClient.from_config(config))
+
+    def _process_batch(self, batch: ExpectationsList) -> list[ExpectationResult]:
+        expected = [e for e in batch if isinstance(e, DetectionExpectation)]
+        if not expected:
+            return []
+        results: list[ExpectationResult] = []
+        for searched, detections in self._search(expected):
+            results.extend(self._results(searched, detections))
+        return results
+
+    def _search(
+        self, batch: list[DetectionExpectation]
+    ) -> list[tuple[list[DetectionExpectation], list[Detection]]]:
+        """Each part of the batch that was searched, with the detections found for it."""
+        targets = BatchTargets.of(batch)
+        if targets.empty:
+            self.logger.info(
+                f"{LOG_PREFIX} {len(batch)} expectation(s) carry no identifier, address or host: left pending"
+            )
+            return []
+        start, end = time_range(targets, self.config.time_window, self.now())
+        try:
+            assert self.search is not None
+            return [(batch, self.search.run(build_query(targets), start, end))]
+        except SecOpsBadRequest as error:
+            if error.code != "INVALID_ARGUMENT" or len(batch) == 1:
+                self._left_pending(batch, error)
+                return []
+            half = len(batch) // 2
+            self.logger.info(
+                f"{LOG_PREFIX} Query refused ({error}), splitting {len(batch)} expectations in two"
+            )
+            return self._search(batch[:half]) + self._search(batch[half:])
+        except SecOpsError as error:
+            self._left_pending(batch, error)
+            return []
+
+    def _left_pending(self, batch: list[Any], error: SecOpsError) -> None:
+        self.logger.warning(
+            f"{LOG_PREFIX} Google SecOps search failed, {len(batch)} expectation(s) left pending: "
+            f"{type(error).__name__}: {error}"
+        )
+
+    def _results(
+        self, batch: list[DetectionExpectation], detections: list[Detection]
+    ) -> list[ExpectationResult]:
+        """The results of a searched batch; matching the detections comes with the matcher."""
+        self.logger.info(
+            f"{LOG_PREFIX} {len(detections)} detection(s) found for {len(batch)} expectation(s)"
+        )
+        return []
