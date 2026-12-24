@@ -449,5 +449,8 @@ def test_a_public_file_refused_or_missing_is_an_error(status: int) -> None:
         fake.raw(path, b"", status=status)
         source = _source(fake, token=None)
 
-        with pytest.raises(SourceError, match=f"answered {status}"):
+        with pytest.raises(SourceError, match=f"answered {status}") as refused:
             source.download(source.public_asset("2026.10.27.1", "a.zip", 7), limit=100)
+
+    # A token gets past a limit, not past a missing file.
+    assert ("SCENARIOS_GITHUB_TOKEN" in str(refused.value)) == (status != 404)
