@@ -160,3 +160,16 @@ def test_naive_dates_are_refused(fake_secops: FakeSecOps) -> None:
     search, _ = search_for(fake_secops)
     with pytest.raises(ValueError, match="time zone"):
         search.run(QUERY, START.replace(tzinfo=None), END)
+
+
+def test_a_session_named_without_its_instance_is_read_too(
+    fake_secops: FakeSecOps,
+) -> None:
+    done = load("operation_done.json")
+    done["response"]["name"] = "searchSessions/s-lro-0001"
+    fake_secops.polls.clear()
+    fake_secops.polls.append(done)
+    search, _ = search_for(fake_secops)
+    assert len(search.run(QUERY, START, END)) == 1
+    page = [c for c in fake_secops.calls if c.path.endswith("/searchedResults")][0]
+    assert page.path == f"/v1/{INSTANCE}/searchSessions/s-lro-0001/searchedResults"
