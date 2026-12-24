@@ -113,6 +113,10 @@ class FakeSecOps(BaseAdapter):
             return self._response(request, 200, operation)
         if step == "page":
             token = parse_qs(url.query).get("pageToken", [None])[0]
+            if token not in self.pages:
+                return self._response(
+                    request, 404, load("errors/404_session_expired.json")
+                )
             return self._response(request, 200, self.pages[token])
         return self._response(request, 404, load("errors/404_session_expired.json"))
 
