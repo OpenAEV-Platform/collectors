@@ -93,30 +93,46 @@ class SecOpsCollectorEngine(BasicCollectorEngine):
     def _results(
         self, batch: list[DetectionExpectation], found: list[Detection]
     ) -> list[ExpectationResult]:
-        """A Detected result for each expectation a detection carries the identifier of."""
+        """A Detected result for each expectation a detection matches."""
         detections = [SecOpsDetection.from_collection(d) for d in found]
         self.logger.info(
             f"{LOG_PREFIX} {len(detections)} detection(s) found for {len(batch)} expectation(s)"
         )
         results = []
         for expectation in batch:
-            matched = [d for d in detections if d.carries(expectation)]
+            matched = [
+                (detection, how)
+                for detection in detections
+                if (how := self._match(detection, expectation)) is not None
+            ]
             if matched:
                 results.append(
                     ExpectationResult(
                         expectation_id=str(expectation.inject_expectation_id),
                         is_valid=True,
                         expectation=expectation,
-                        matched_alerts=[self._alert(d) for d in matched],
+                        matched_alerts=[self._alert(d, how) for d, how in matched],
                     )
                 )
         return results
 
-    def _alert(self, detection: SecOpsDetection) -> dict[str, Any]:
-        """What the trace of a matching detection shows: its name, its link and its time."""
+    def _match(self, detection: SecOpsDetection, expectation: Any) -> str | None:
+        """How a detection matches an expectation: its identifier first, else an address or host in the window.
+
+        A detection carrying another attack's identifier belongs to that attack alone.
+        """
+        if detection.carries(expectation):
+            return "parent_process_name"
+        if detection.foreign_to(expectation):
+            return None
+        return detection.network_match(expectation, self.config.time_window)
+
+    def _alert(self, detection: SecOpsDetection, matched_on: str) -> dict[str, Any]:
+        """What the trace of a matching detection shows: its name, link and time, and what matched."""
         console = str(self.config.console_url).rstrip("/")
         return {
             "alert_name": detection.name,
             "alert_link": f"{console}/alert?alertId={detection.id}",
             "alert_date": detection.detection_time.isoformat(),
+            "matched_on": matched_on,
         }

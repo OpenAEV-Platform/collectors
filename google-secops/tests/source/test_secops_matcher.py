@@ -1,17 +1,26 @@
 """Detection mapping and the identifier match: exact, bounded and case-insensitive, never fuzzy."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
+from pyoaev.apis.inject_expectation.model import (  # type: ignore[import-untyped]
+    DetectionExpectation,
+)
 
+from src.source import signature_compat
 from src.source.secops_matcher import SecOpsDetection, identifier_of
 from tests.factories import (
+    ATTACK_END,
+    ATTACK_START,
     MARKER,
     agent_expectation,
     detection,
     events,
+    injector_expectation,
     prevention_expectation,
     with_identifier,
+    with_network,
     without_identifier,
 )
 
@@ -132,3 +141,96 @@ def test_prevention_expectations_carry_no_identifier_to_match() -> None:
     assert not SecOpsDetection.from_collection(detection()).carries(
         prevention_expectation()
     )
+
+
+# ---- IP address and host, within the attack's window ---------------------------------------------------------
+
+MARGIN = timedelta(hours=1)
+
+
+def network_only(**network: Any) -> SecOpsDetection:
+    """The real detection without its identifier, with these addresses, hosts and time."""
+    raw = without_identifier(detection())
+    for event in events(raw):
+        event.pop("principal", None)
+        event.pop("target", None)
+    return SecOpsDetection.from_collection(with_network(raw, **network))
+
+
+@pytest.mark.parametrize(
+    ("expectation", "network", "signature"),
+    [
+        (
+            {"source_ip": "10.10.5.4", "target_ip": None, "target_host": None},
+            {"principal_ip": ["10.10.5.4"]},
+            "source_ipv4_address",
+        ),
+        (
+            {"target_ip": "10.10.20.31", "target_host": None},
+            {"target_ip": ["10.10.20.31"]},
+            "target_ipv4_address",
+        ),
+        (
+            {"target_ip": "10.10.20.31", "target_host": None},
+            {"principal_ip": ["192.168.1.1", "10.10.20.31"]},
+            "target_ipv4_address",
+        ),
+        (
+            {"target_ip": "2001:db8::31", "target_host": None},
+            {"target_ip": ["2001:0db8:0000::0031"]},
+            "target_ipv6_address",
+        ),
+        (
+            {"target_ip": None, "target_host": "win-target-01"},
+            {"principal_host": "WIN-TARGET-01"},
+            "target_hostname_address",
+        ),
+    ],
+    ids=["source IP", "target IP", "one IP among several", "IPv6", "target host"],
+)
+def test_an_address_or_host_in_the_window_matches(
+    expectation: dict[str, Any], network: dict[str, Any], signature: str
+) -> None:
+    mapped = network_only(at=ATTACK_START, **network)
+    assert (
+        mapped.network_match(agent_expectation(None, **expectation), MARGIN)
+        == signature
+    )
+
+
+@pytest.mark.parametrize(
+    ("at", "matches"),
+    [
+        (ATTACK_START - MARGIN, True),
+        (ATTACK_END + MARGIN, True),
+        (ATTACK_START - MARGIN - timedelta(seconds=1), False),
+        (ATTACK_END + MARGIN + timedelta(seconds=1), False),
+    ],
+    ids=["window start", "window end", "just before", "just after"],
+)
+def test_the_event_time_must_fall_in_the_window(at: datetime, matches: bool) -> None:
+    mapped = network_only(target_ip=["10.10.20.31"], at=at)
+    found = mapped.network_match(agent_expectation(None, target_host=None), MARGIN)
+    assert (found is not None) is matches
+
+
+def test_another_address_or_host_does_not_match() -> None:
+    mapped = network_only(
+        principal_ip=["10.10.20.32"], principal_host="win-target-02", at=ATTACK_START
+    )
+    assert mapped.network_match(agent_expectation(None), MARGIN) is None
+
+
+def test_an_event_without_time_does_not_match_on_network() -> None:
+    raw = without_identifier(detection())
+    for event in events(raw):
+        event["metadata"].pop("eventTimestamp")
+    mapped = SecOpsDetection.from_collection(raw)
+    assert mapped.network_match(agent_expectation(None), MARGIN) is None
+
+
+def test_an_injector_expectation_matches_on_its_addresses() -> None:
+    signature_compat.install()
+    expectation = DetectionExpectation(api_client=None, **injector_expectation())
+    mapped = network_only(target_ip=["10.10.20.31"], at=ATTACK_START)
+    assert mapped.network_match(expectation, MARGIN) == "target_ipv4_address"
