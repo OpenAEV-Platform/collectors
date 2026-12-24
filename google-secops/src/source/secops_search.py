@@ -93,7 +93,10 @@ class SecOpsSearch:
 
     def _read(self, session: str) -> list[dict[str, Any]]:
         """Every row of the session, page by page, checked against the announced total."""
-        resource = f"{self.client.instance}/{session}/searchedResults"
+        # Google SecOps names the session in full (projects/.../searchSessions/...); accept a short name too
+        if not session.startswith("projects/"):
+            session = f"{self.client.instance}/{session}"
+        resource = f"{session}/searchedResults"
         detections: list[dict[str, Any]] = []
         total = 0
         token: str | None = None
