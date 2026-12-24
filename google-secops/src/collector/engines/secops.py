@@ -4,7 +4,9 @@ The template's engine fetches the source's data once, without knowing the expect
 searched by what the expectations carry, so this engine gives each batch its own search: the batch's
 identifiers, addresses and hosts, from its earliest start minus the margin up to now. A query Google refuses
 as too long is split in two, down to one expectation. A search that fails leaves its expectations pending:
-a failed look is never a miss.
+a failed look is never a miss. An expectation no detection matches stays pending until its attack ended
+longer ago than the wait; only a complete search after that marks it Not Detected. Prevention expectations
+are never searched nor answered.
 """
 
 from collections.abc import Callable
@@ -20,7 +22,12 @@ from src.collector.models.expectations import ExpectationResult
 from src.collector.types.collector import ExpectationsList, SourceConfig
 from src.source.secops_client import SecOpsBadRequest, SecOpsClient, SecOpsError
 from src.source.secops_matcher import SecOpsDetection
-from src.source.secops_query import BatchTargets, build_query, time_range
+from src.source.secops_query import (
+    BatchTargets,
+    build_query,
+    signature_date,
+    time_range,
+)
 from src.source.secops_search import SecOpsSearch
 
 LOG_PREFIX = "[SecOpsCollectorEngine]"
@@ -114,7 +121,22 @@ class SecOpsCollectorEngine(BasicCollectorEngine):
                         matched_alerts=[self._alert(d, how) for d, how in matched],
                     )
                 )
+            elif self._waited(expectation):
+                results.append(
+                    ExpectationResult(
+                        expectation_id=str(expectation.inject_expectation_id),
+                        is_valid=False,
+                        expectation=expectation,
+                    )
+                )
         return results
+
+    def _waited(self, expectation: Any) -> bool:
+        """Whether the attack ended longer ago than the wait: only then may a complete miss be final."""
+        end = signature_date(expectation, "end_date") or signature_date(
+            expectation, "start_date"
+        )
+        return end is not None and self.now() >= end + self.config.detection_wait
 
     def _match(self, detection: SecOpsDetection, expectation: Any) -> str | None:
         """How a detection matches an expectation: its identifier first, else an address or host in the window.

@@ -12,11 +12,14 @@ from src.source.secops_search import SecOpsSearch
 from tests.factories import INSTANCE, SourceConfigFactory
 from tests.fake_secops import FakeSecOps, session_with
 
-NOW = datetime(2026, 12, 7, 18, 0, tzinfo=UTC)
+NOW = datetime(2026, 12, 7, 15, 30, tzinfo=UTC)
+"""Within the default two-hour wait after the factories' attack, which ends at 14:48."""
 
 
-def engine_for(fake: FakeSecOps, **settings: Any) -> SecOpsCollectorEngine:
-    """An engine searching the fake, configured with these settings."""
+def engine_for(
+    fake: FakeSecOps, *, now: datetime = NOW, **settings: Any
+) -> SecOpsCollectorEngine:
+    """An engine searching the fake at ``now``, configured with these settings."""
     client = SecOpsClient(
         session_with(fake),
         project_id="424430341464",
@@ -33,7 +36,7 @@ def engine_for(fake: FakeSecOps, **settings: Any) -> SecOpsCollectorEngine:
         source_handler=MagicMock(spec_set=SourceHandler),
         oaev_api=MagicMock(spec_set=basic.OpenAEV),
         search=SecOpsSearch(client, sleep=lambda _: None),
-        now=lambda: NOW,
+        now=lambda: now,
     )
     engine.configure_engine(SourceConfigFactory.build(**settings))
     return engine
