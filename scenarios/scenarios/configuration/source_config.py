@@ -30,11 +30,10 @@ class SourceConfig(BaseConfigModel):
         description="A fine-grained GitHub token, Contents: read on this repository only, not needed when it is public.",
     )
     dry_run: bool = Field(
-        default=True,
+        default=False,
         description=(
-            "Check each release and say what would be sent, sending nothing. Set to false to "
-            "send it to the platform's catalogue, which needs a platform that receives "
-            "catalogue releases."
+            "Set to true to check each release and say what would be sent, sending nothing to "
+            "the platform's catalogue."
         ),
     )
 

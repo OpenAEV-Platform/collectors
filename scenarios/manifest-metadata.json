@@ -11,7 +11,7 @@
   "support_version": "",
   "subscription_link": "",
   "source_code": "https://github.com/OpenAEV-Platform/collectors/tree/main/scenarios",
-  "manager_supported": false,
+  "manager_supported": true,
   "container_version": "rolling",
   "container_image": "openaev/collector-scenarios",
   "container_type": "COLLECTOR"

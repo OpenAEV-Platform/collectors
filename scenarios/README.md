@@ -4,9 +4,10 @@ A collector that follows the releases of the [OpenAEV scenarios repository](http
 at each period, it reads the pointer of the channel it follows, downloads the release that
 pointer names, and checks it against its manifest before anything reaches the platform.
 
-> **Status:** by default the collector runs dry: it checks releases and says what it would
-> send, changing nothing on the platform. With `SCENARIOS_DRY_RUN=false` it sends them to the
-> platform's catalogue, which needs a platform that receives catalogue releases.
+> The collector sends each release to the platform's catalogue, which needs an OpenAEV release
+> newer than 3.261221.0 (that one refuses a release of 50 files or more). With
+> `SCENARIOS_DRY_RUN=true` it only checks releases and says what it would send, changing nothing
+> on the platform.
 
 ## What a run does
 
@@ -99,7 +100,7 @@ if present (see `scenarios/config.yml.sample` and `.env.sample`).
 | Channel        | `scenarios.channel`        | `SCENARIOS_CHANNEL`         | `edge`                       | No        | `edge` (every release) or `stable` (the recommended ones).         |
 | GitHub API URL | `scenarios.github_api_url` | `SCENARIOS_GITHUB_API_URL`  | `https://api.github.com`     | No        | The GitHub REST API, over HTTPS, read with a token. Without one, only its host is used, for the public links: leave the default. |
 | GitHub Token   | `scenarios.github_token`   | `SCENARIOS_GITHUB_TOKEN`    |                              | No        | A fine-grained personal access token (see below), not needed for a public repository. |
-| Dry Run        | `scenarios.dry_run`        | `SCENARIOS_DRY_RUN`         | `true`                       | No        | `true` checks each release and sends nothing; `false` sends it to the platform's catalogue. |
+| Dry Run        | `scenarios.dry_run`        | `SCENARIOS_DRY_RUN`         | `false`                      | No        | `true` checks each release and sends nothing; `false` sends it to the platform's catalogue. |
 
 ### The GitHub token
 
