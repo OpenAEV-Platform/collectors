@@ -235,6 +235,11 @@ class GitHubSource:
                     raise SourceError(
                         "GitHub's rate limit is reached for the token: try again later"
                     )
+                if not self._token and response.status_code in _RATE_LIMITED:
+                    raise SourceError(
+                        f"{where} answered {response.status_code}: GitHub may be limiting "
+                        "downloads without a token, set SCENARIOS_GITHUB_TOKEN to get past it"
+                    )
                 if response.status_code != 200:
                     raise SourceError(f"{where} answered {response.status_code}")
                 return _bounded(

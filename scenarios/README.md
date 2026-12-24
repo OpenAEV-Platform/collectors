@@ -11,7 +11,8 @@ pointer names, and checks it against its manifest before anything reaches the pl
 ## What a run does
 
 1. Read `<channel>.json` on the repository's `channels` branch: the release the channel names,
-   and the SHA-256 of its manifest. No pointer yet: nothing to do.
+   and the SHA-256 of its manifest. No pointer yet: nothing to do. Without a token, GitHub can
+   serve the former pointer for up to 5 minutes after a release: the next run reads the new one.
 2. A pointer already handled, or naming a release older than the newest one handed on since
    the collector started: nothing to do (an older one is logged as an error: the channel went
    back). Releases are compared by their numbers, `MAJOR.YYMMDD.N`, each as an integer; the first
@@ -103,7 +104,8 @@ if present (see `scenarios/config.yml.sample` and `.env.sample`).
 
 ### The GitHub token
 
-The scenarios repository is public: leave the token out. To follow a private repository, give the
+The scenarios repository is public: leave the token out, unless GitHub refuses downloads without
+one (an error with 403 or 429, which says so). To follow a private repository, give the
 collector the least a token can have: a **fine-grained personal access token**, with
 `OpenAEV-Platform` as resource owner, **this repository only** (`OpenAEV-Platform/scenarios`),
 and the permission **Contents: read** (with the `Metadata: read` that comes with it), nothing
