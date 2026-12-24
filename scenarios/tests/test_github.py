@@ -15,6 +15,7 @@ REPOSITORY = "OpenAEV-Platform/scenarios"
 TOKEN = "github-token-for-tests"
 RELEASE_PATH = f"/repos/{REPOSITORY}/releases/tags/2026.10.27.1"
 POINTER_PATH = f"/repos/{REPOSITORY}/contents/edge.json?ref=channels"
+PUBLIC_POINTER_PATH = f"/{REPOSITORY}/raw/refs/heads/channels/edge.json"
 
 
 def _source(fake: FakeGitHub, token: str | None = TOKEN) -> GitHubSource:
@@ -40,6 +41,43 @@ def test_the_pointer_is_read_raw_with_the_token() -> None:
             f"Bearer {TOKEN}",
             "application/vnd.github.raw+json",
         )
+
+
+def test_without_a_token_the_pointer_and_the_files_come_from_the_public_links() -> None:
+    with fake_github() as fake:
+        fake.raw(PUBLIC_POINTER_PATH, b'{"pointer": 1}')
+        path = f"/{REPOSITORY}/releases/download/2026.10.27.1/a%20b.zip"
+        fake.raw(path, b"archive")
+        source = _source(fake, token=None)
+
+        assert source.pointer("edge") == b'{"pointer": 1}'
+        assert source.assets("2026.10.27.1") is None
+        asset = source.public_asset("2026.10.27.1", "a b.zip", 7)
+        assert source.download(asset, limit=100) == b"archive"
+
+        assert [(asked[1], asked[2]) for asked in fake.asked] == [
+            (PUBLIC_POINTER_PATH, None),
+            (path, None),
+        ]
+
+
+@pytest.mark.parametrize(
+    ("api_url", "public"),
+    [
+        ("https://api.github.com", "https://github.com"),
+        ("https://ghe.example/api/v3", "https://ghe.example"),
+    ],
+)
+def test_the_public_links_are_on_the_site_of_the_api(
+    api_url: str, public: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = GitHubSource(api_url, REPOSITORY, None)
+    asked: list[str] = []
+    monkeypatch.setattr(source, "follow", lambda url, **_: asked.append(url))
+
+    source.pointer("edge")
+
+    assert asked == [f"{public}/{REPOSITORY}/raw/refs/heads/channels/edge.json"]
 
 
 def test_no_pointer_yet_is_none_and_no_token_sends_none() -> None:
@@ -386,27 +424,30 @@ def test_an_answer_compressed_in_spite_of_it_is_read_decompressed_and_bounded() 
 
 
 @pytest.mark.parametrize("status", [403, 429])
-def test_a_rate_limit_reached_without_a_token_says_to_set_one(status: int) -> None:
+def test_a_rate_limit_reached_is_said(status: int) -> None:
     with fake_github() as fake:
         fake.answers[POINTER_PATH] = Answer(
             status, b"{}", {"X-RateLimit-Remaining": "0"}
         )
-        with pytest.raises(SourceError, match="SCENARIOS_GITHUB_TOKEN"):
-            _source(fake, token=None).pointer("edge")
-
-
-def test_a_rate_limit_reached_with_a_token_is_said_without_asking_for_one() -> None:
-    with fake_github() as fake:
-        fake.answers[POINTER_PATH] = Answer(429, b"{}", {"X-RateLimit-Remaining": "0"})
         with pytest.raises(SourceError, match="rate limit") as error:
             _source(fake).pointer("edge")
 
-    assert "SCENARIOS_GITHUB_TOKEN" not in str(error.value)
     assert TOKEN not in str(error.value)
 
 
 def test_a_refusal_with_calls_left_is_not_taken_for_a_rate_limit() -> None:
     with fake_github() as fake:
-        fake.answers[POINTER_PATH] = Answer(403, b"{}", {"X-RateLimit-Remaining": "7"})
+        fake.answers[RELEASE_PATH] = Answer(403, b"{}", {"X-RateLimit-Remaining": "7"})
         with pytest.raises(SourceError, match="answered 403"):
-            _source(fake, token=None).pointer("edge")
+            _source(fake).assets("2026.10.27.1")
+
+
+@pytest.mark.parametrize("status", [403, 404, 429])
+def test_a_public_file_refused_or_missing_is_an_error(status: int) -> None:
+    with fake_github() as fake:
+        path = f"/{REPOSITORY}/releases/download/2026.10.27.1/a.zip"
+        fake.raw(path, b"", status=status)
+        source = _source(fake, token=None)
+
+        with pytest.raises(SourceError, match=f"answered {status}"):
+            source.download(source.public_asset("2026.10.27.1", "a.zip", 7), limit=100)

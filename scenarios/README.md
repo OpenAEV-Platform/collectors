@@ -16,14 +16,13 @@ pointer names, and checks it against its manifest before anything reaches the pl
    the collector started: nothing to do (an older one is logged as an error: the channel went
    back). Releases are compared by their numbers, `MAJOR.YYMMDD.N`, each as an integer; the first
    releases, up to `2026.10.29.2`, are named `YYYY.MM.DD.N` and come before every other.
-3. List the release's files, download its `manifest.json`, and check that it is the one the
+3. Download the release's `manifest.json`, and check that it is the one the
    pointer names (its SHA-256), of the repository and channel followed, and that it names a
    `release_approver`: the person who started the release workflow. The collector checks that
    name's form only; nothing proves who it is (see [What is guaranteed](#what-is-guaranteed)).
-4. Check that every file the manifest lists, scenario archives and payload version files, is
-   a file of the release with the listed size, that the release holds nothing else, then
-   download each and check its size and SHA-256. The manifest and the files weigh 512 MiB
-   at most in all.
+4. Download every file the manifest lists, scenario archives and payload version files, and
+   check its size and SHA-256. With a GitHub token, first check that the release holds these
+   files and nothing else. The manifest and the files weigh 512 MiB at most in all.
 5. Hand the release on, whole. A release with any finding is not handed on at all: the run
    logs why and the next run tries again.
 6. Out of dry run, send it to the platform's catalogue in one call, `POST /api/catalog/sync`
@@ -66,9 +65,8 @@ moving while collectors upgrade.
   being copied. Plan the release's size plus a margin of about 256 MiB for the interpreter and
   what it reads (the manifest as a document, the file being downloaded): up to 768 MiB for a
   release at its 512 MiB limit. The image sets no memory limit; if you set one, keep to this.
-- GitHub rate limit: without a token GitHub allows 60 calls an hour, and a run costs three calls
-  plus one for each file of the release, so a release of more than 57 files cannot be read. A run
-  that meets the limit stops and says so; set `SCENARIOS_GITHUB_TOKEN` (below).
+- GitHub: no token is needed, the repository is public. Without one, everything is read from the
+  repository's public links, never from the API, which allows 60 calls an hour for one address.
 
 ## Configuration variables
 
@@ -99,13 +97,14 @@ if present (see `scenarios/config.yml.sample` and `.env.sample`).
 |----------------|----------------------------|-----------------------------|------------------------------|-----------|--------------------------------------------------------------------|
 | Repository     | `scenarios.repository`     | `SCENARIOS_REPOSITORY`      | `OpenAEV-Platform/scenarios` | No        | The repository whose releases are followed, as `owner/name`.       |
 | Channel        | `scenarios.channel`        | `SCENARIOS_CHANNEL`         | `edge`                       | No        | `edge` (every release) or `stable` (the recommended ones).         |
-| GitHub API URL | `scenarios.github_api_url` | `SCENARIOS_GITHUB_API_URL`  | `https://api.github.com`     | No        | The GitHub REST API the releases are read from, over HTTPS.        |
-| GitHub Token   | `scenarios.github_token`   | `SCENARIOS_GITHUB_TOKEN`    |                              | No        | A fine-grained personal access token (see below), needed while the repository is private, and to read a release of more than 57 files. |
+| GitHub API URL | `scenarios.github_api_url` | `SCENARIOS_GITHUB_API_URL`  | `https://api.github.com`     | No        | The GitHub REST API, over HTTPS, read with a token. Without one, only its host is used, for the public links: leave the default. |
+| GitHub Token   | `scenarios.github_token`   | `SCENARIOS_GITHUB_TOKEN`    |                              | No        | A fine-grained personal access token (see below), not needed for a public repository. |
 | Dry Run        | `scenarios.dry_run`        | `SCENARIOS_DRY_RUN`         | `true`                       | No        | `true` checks each release and sends nothing; `false` sends it to the platform's catalogue. |
 
 ### The GitHub token
 
-Give the collector the least a token can have: a **fine-grained personal access token**, with
+The scenarios repository is public: leave the token out. To follow a private repository, give the
+collector the least a token can have: a **fine-grained personal access token**, with
 `OpenAEV-Platform` as resource owner, **this repository only** (`OpenAEV-Platform/scenarios`),
 and the permission **Contents: read** (with the `Metadata: read` that comes with it), nothing
 else. Never a classic token with the `repo` scope: it can write, and whoever reads the
