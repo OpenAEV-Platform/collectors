@@ -9,6 +9,7 @@ import logging
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from pyoaev.apis.inject_expectation.model import (  # type: ignore[import-untyped]
@@ -277,13 +278,44 @@ def test_not_detected_after_the_wait(fake_secops: FakeSecOps) -> None:
 # ---- Coverage ------------------------------------------------------------------------------------------------
 
 
-@pending("C8", "coverage within the quota")
-def test_every_expectation_is_looked_up_before_it_expires() -> None:
+def test_every_expectation_is_looked_up_before_it_expires(
+    fake_secops: FakeSecOps,
+) -> None:
     """Given more pending expectations than one search covers,
     when cycles run within the searches allowed per cycle,
-    then every expectation is looked up at least once before it expires.
-    """
-    raise NotImplementedError
+    then every expectation is looked up at least once before it expires."""
+    pending = [
+        agent_expectation(
+            marker(),
+            target_ip=None,
+            target_host=None,
+            start=ATTACK_START - timedelta(minutes=n),
+            end=ATTACK_END - timedelta(minutes=n),
+        )
+        for n in range(6)
+    ]
+    identifiers = {e.inject_expectation_signatures[0].value for e in pending}
+    fake_secops.serve_pages(load("searched_results_empty.json"))
+    engine = engine_for(
+        fake_secops,
+        now=AFTER_THE_WAIT,
+        expectation_batch_size=2,
+        max_searches_per_cycle=1,
+    )
+    engine.trace_uploader = MagicMock()
+    for _ in range(3):
+        engine._fetch_expectations = lambda: list(pending)  # type: ignore[method-assign]
+        engine.expectation_uploader = MagicMock()
+        engine.run_engine()
+        answered = {
+            r.expectation_id
+            for r in engine.expectation_uploader.upload_data.call_args.args[0]
+        }
+        pending = [e for e in pending if str(e.inject_expectation_id) not in answered]
+    assert pending == []
+    searched = " ".join(fake_secops.queries())
+    assert all(identifier in searched for identifier in identifiers)
+    assert len(fake_secops.queries()) == 3
 
 
 # ---- Traces --------------------------------------------------------------------------------------------------
