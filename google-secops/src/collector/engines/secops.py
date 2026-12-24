@@ -19,6 +19,7 @@ from src.collector.engines.basic import BasicCollectorEngine
 from src.collector.models.expectations import ExpectationResult
 from src.collector.types.collector import ExpectationsList, SourceConfig
 from src.source.secops_client import SecOpsBadRequest, SecOpsClient, SecOpsError
+from src.source.secops_matcher import SecOpsDetection
 from src.source.secops_query import BatchTargets, build_query, time_range
 from src.source.secops_search import SecOpsSearch
 
@@ -90,10 +91,32 @@ class SecOpsCollectorEngine(BasicCollectorEngine):
         )
 
     def _results(
-        self, batch: list[DetectionExpectation], detections: list[Detection]
+        self, batch: list[DetectionExpectation], found: list[Detection]
     ) -> list[ExpectationResult]:
-        """The results of a searched batch; matching the detections comes with the matcher."""
+        """A Detected result for each expectation a detection carries the identifier of."""
+        detections = [SecOpsDetection.from_collection(d) for d in found]
         self.logger.info(
             f"{LOG_PREFIX} {len(detections)} detection(s) found for {len(batch)} expectation(s)"
         )
-        return []
+        results = []
+        for expectation in batch:
+            matched = [d for d in detections if d.carries(expectation)]
+            if matched:
+                results.append(
+                    ExpectationResult(
+                        expectation_id=str(expectation.inject_expectation_id),
+                        is_valid=True,
+                        expectation=expectation,
+                        matched_alerts=[self._alert(d) for d in matched],
+                    )
+                )
+        return results
+
+    def _alert(self, detection: SecOpsDetection) -> dict[str, Any]:
+        """What the trace of a matching detection shows: its name, its link and its time."""
+        console = str(self.config.console_url).rstrip("/")
+        return {
+            "alert_name": detection.name,
+            "alert_link": f"{console}/alert?alertId={detection.id}",
+            "alert_date": detection.detection_time.isoformat(),
+        }

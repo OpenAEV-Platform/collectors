@@ -1,52 +1,20 @@
 """The Google SecOps engine: one search per batch, with the batch's query and time range."""
 
 import logging
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-from src.collector.engines import basic
-from src.collector.engines.secops import SecOpsCollectorEngine
-from src.collector.models.source import SourceHandler
-from src.source.secops_client import SecOpsClient
 from src.source.secops_query import BatchTargets, build_query
-from src.source.secops_search import SecOpsSearch
+from tests.engines import engine_for
 from tests.factories import (
     ATTACK_START,
-    INSTANCE,
-    SourceConfigFactory,
     agent_expectation,
+    load,
     prevention_expectation,
 )
-from tests.fake_secops import Failure, FakeSecOps, session_with
-
-NOW = datetime(2026, 12, 7, 18, 0, tzinfo=UTC)
-
-
-def engine_for(fake: FakeSecOps, **settings: Any) -> SecOpsCollectorEngine:
-    """An engine searching the fake, configured with these settings."""
-    client = SecOpsClient(
-        session_with(fake),
-        project_id="424430341464",
-        region="us",
-        customer_id=INSTANCE.rsplit("/", 1)[-1],
-        sleep=lambda _: None,
-    )
-    source = MagicMock(spec=basic.Source)
-    source.relevant_signatures_types = []
-    engine = SecOpsCollectorEngine(
-        name="Google SecOps",
-        collector_id="google-secops--test",
-        source=source,
-        source_handler=MagicMock(spec_set=SourceHandler),
-        oaev_api=MagicMock(spec_set=basic.OpenAEV),
-        search=SecOpsSearch(client, sleep=lambda _: None),
-        now=lambda: NOW,
-    )
-    engine.configure_engine(SourceConfigFactory.build(**settings))
-    return engine
+from tests.fake_secops import Failure, FakeSecOps
 
 
 def test_batching_is_always_on(fake_secops: FakeSecOps) -> None:
@@ -135,3 +103,31 @@ def test_an_out_of_range_400_is_not_split(fake_secops: FakeSecOps) -> None:
     engine = engine_for(fake_secops)
     engine._process_batch([agent_expectation(), agent_expectation("x")])
     assert len(fake_secops.queries()) == 1
+
+
+# ---- results -------------------------------------------------------------------------------------------------
+
+
+def test_a_detection_carrying_the_identifier_marks_its_expectation_detected(
+    fake_secops: FakeSecOps,
+) -> None:
+    mine = agent_expectation()
+    other = agent_expectation(
+        "oaev-implant-other-agent-x", target_ip=None, target_host=None
+    )
+    results = engine_for(fake_secops)._process_batch([mine, other])
+    assert [(r.expectation_id, r.is_valid) for r in results] == [
+        (str(mine.inject_expectation_id), True)
+    ]
+    assert results[0].to_result_text() == "Detected"
+    alert = results[0].matched_alerts[0]
+    assert alert["alert_name"] == "oaev_discovery_implant_child"
+    assert alert["alert_link"] == (
+        "https://flgrnx.backstory.chronicle.security/alert?alertId="
+        "de_11b41b06-d240-608b-eb4e-adaf4867bb61"
+    )
+
+
+def test_no_detection_gives_no_result_yet(fake_secops: FakeSecOps) -> None:
+    fake_secops.serve_pages(load("searched_results_empty.json"))
+    assert engine_for(fake_secops)._process_batch([agent_expectation()]) == []

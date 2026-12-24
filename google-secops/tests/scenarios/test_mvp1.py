@@ -7,6 +7,16 @@ that passes while still marked fails the suite.
 
 import pytest
 
+from tests.engines import engine_for
+from tests.factories import (
+    MARKER,
+    agent_expectation,
+    detection,
+    results_page,
+    with_identifier,
+)
+from tests.fake_secops import FakeSecOps
+
 
 def pending(chunk: str, what: str):  # type: ignore[no-untyped-def]
     """Mark a scenario as waiting for its chunk."""
@@ -18,12 +28,16 @@ def pending(chunk: str, what: str):  # type: ignore[no-untyped-def]
 # ---- Detection expectations are answered from SecOps detections ---------------------------------------------
 
 
-@pending("C5", "identifier match")
-def test_a_detection_carries_the_marker() -> None:
+def test_a_detection_carries_the_marker(fake_secops: FakeSecOps) -> None:
     """Given a pending Detection expectation of an agent attack,
     when a Google SecOps detection's events carry its exact identifier,
     then the expectation is marked Detected."""
-    raise NotImplementedError
+    expectation = agent_expectation()
+    fake_secops.serve_pages(results_page([detection()]))
+    results = engine_for(fake_secops)._process_batch([expectation])
+    assert [(r.expectation_id, r.to_result_text()) for r in results] == [
+        (str(expectation.inject_expectation_id), "Detected")
+    ]
 
 
 @pending("C7", "verdicts")
@@ -34,19 +48,31 @@ def test_prevention_expectations_are_never_answered() -> None:
     raise NotImplementedError
 
 
-@pending("C5", "exact identifier match")
 @pytest.mark.parametrize(
     "near_miss",
-    ["other inject, same prefix", "same inject, other agent", "marker with a suffix"],
+    [
+        MARKER.replace("-agent-", "0-agent-", 1),
+        MARKER[:-1] + "f",
+        MARKER + "x",
+    ],
+    ids=[
+        "other inject, same prefix",
+        "same inject, other agent",
+        "marker with a suffix",
+    ],
 )
-def test_marker_must_be_present_not_merely_similar(near_miss: str) -> None:
+def test_marker_must_be_present_not_merely_similar(
+    fake_secops: FakeSecOps, near_miss: str
+) -> None:
     """Given a pending Detection expectation,
     when a detection carries an identifier that only looks like its own,
     then it does not match on the identifier."""
-    raise NotImplementedError
+    fake_secops.serve_pages(results_page([with_identifier(detection(), near_miss)]))
+    expectation = agent_expectation(target_ip=None, target_host=None)
+    assert engine_for(fake_secops)._process_batch([expectation]) == []
 
 
-@pending("C5", "another attack's identifier")
+@pending("C6", "another attack's identifier rejects its address too")
 def test_another_attacks_identifier_never_matches() -> None:
     """Given a detection carrying another attack's identifier and this attack's IP address,
     then it does not match this expectation, on the identifier or on the address.
