@@ -132,10 +132,13 @@ class TraceUploader(ResilientUploader):
                     skipped_count += 1
                     continue
 
-                trace = ExpectationTrace.from_result(
-                    result, self.collector_id, self.collector_name
-                )
-                traces.append(trace)
+                # one trace per matched alert
+                for alert in result.matched_alerts:
+                    traces.append(
+                        ExpectationTrace.from_result(
+                            result, self.collector_id, self.collector_name, alert=alert
+                        )
+                    )
             except Exception as err:
                 self.logger.debug(f"{LOG_PREFIX} Skipping result due to error: {err}")
                 skipped_count += 1

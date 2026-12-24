@@ -40,6 +40,48 @@ from tests.fake_secops import Failure, FakeSecOps
 AFTER_THE_WAIT = ATTACK_END + timedelta(hours=3)
 
 
+def traces_sent(engine: Any, expectation: Any) -> list[dict[str, Any]]:
+    """The trace payloads a cycle over one pending expectation sends."""
+    engine._fetch_expectations = lambda: [expectation]
+    engine.expectation_uploader = MagicMock()
+    sent: list[dict[str, Any]] = []
+    engine.trace_uploader.bulk_upload_data = lambda traces: sent.extend(
+        t.to_api_dict() for t in traces
+    )
+    engine.run_engine()
+    return sent
+
+
+class Platform:
+    """The platform's side: a trace is stored once per expectation, collector, link and name."""
+
+    def __init__(self) -> None:
+        self.traces: set[tuple[str, str, str, str]] = set()
+        self.verdicts: dict[str, list[str]] = {}
+
+    def store_traces(self, traces: Any) -> None:
+        for trace in traces:
+            payload = trace.to_api_dict()
+            self.traces.add(
+                tuple(
+                    payload[f"inject_expectation_trace_{key}"]
+                    for key in ("expectation", "source_id", "alert_link", "alert_name")
+                )
+            )
+
+    def store_verdicts(self, verdicts: Any) -> None:
+        for expectation_id, verdict in verdicts.items():
+            self.verdicts.setdefault(expectation_id, []).append(verdict["result"])
+
+    def crash(self, _: Any) -> None:
+        raise RuntimeError("collector stopped")
+
+    def pending(self, expectations: list[Any]) -> list[Any]:
+        return [
+            e for e in expectations if str(e.inject_expectation_id) not in self.verdicts
+        ]
+
+
 def network_detection(**network: Any) -> dict[str, Any]:
     """The real detection without its identifier, naming only these addresses and hosts."""
     raw = without_identifier(detection())
@@ -183,7 +225,7 @@ def test_two_attacks_on_one_endpoint_both_match(fake_secops: FakeSecOps) -> None
         str(first.inject_expectation_id),
         str(second.inject_expectation_id),
     ]
-    assert {r.matched_alerts[0]["matched_on"] for r in results} == {
+    assert {r.matched_alerts[0]["metadata"]["matched_on"] for r in results} == {
         "target_hostname_address"
     }
 
@@ -321,24 +363,52 @@ def test_every_expectation_is_looked_up_before_it_expires(
 # ---- Traces --------------------------------------------------------------------------------------------------
 
 
-@pending("C9", "evidence time")
-def test_evidence_time_is_the_events_own_time() -> None:
+def test_evidence_time_is_the_events_own_time(fake_secops: FakeSecOps) -> None:
     """Given a match,
     then the trace carries the detection's own time, not the cycle's."""
-    raise NotImplementedError
+    payload = traces_sent(
+        engine_for(fake_secops, now=AFTER_THE_WAIT), agent_expectation()
+    )
+    assert [t["inject_expectation_trace_date"] for t in payload] == [
+        detection()["detectionTime"]
+    ]
 
 
-@pending("C9", "trace content")
-def test_trace_names_the_rule_links_back_and_says_what_matched() -> None:
+def test_trace_names_the_rule_links_back_and_says_what_matched(
+    fake_secops: FakeSecOps,
+) -> None:
     """Given a match,
-     then the trace carries the rule name, a stable link to the detection, and the signature that matched
-    ."""
-    raise NotImplementedError
+    then the trace carries the rule name, a stable link to the detection, and the signature that matched.
+    """
+    raw = detection()
+    (trace,) = traces_sent(engine_for(fake_secops), agent_expectation())
+    assert (
+        trace["inject_expectation_trace_alert_name"] == raw["detection"][0]["ruleName"]
+    )
+    assert trace["inject_expectation_trace_alert_link"].endswith(f"alertId={raw['id']}")
+    assert (
+        trace["inject_expectation_trace_metadata"]["matched_on"]
+        == "parent_process_name"
+    )
+    assert trace["inject_expectation_trace_metadata"]["matched_value"] == MARKER
 
 
-@pending("C9", "crash between verdict and trace")
-def test_crash_between_verdict_and_trace() -> None:
+def test_crash_between_verdict_and_trace(fake_secops: FakeSecOps) -> None:
     """Given a verdict written and the collector stopped before its trace,
     when the next cycle runs,
     then the trace is written once, and no verdict is written twice."""
-    raise NotImplementedError
+    expectation = agent_expectation()
+    platform = Platform()
+    engine = engine_for(fake_secops)
+    engine.trace_uploader.bulk_upload_data = platform.store_traces  # type: ignore[method-assign]
+    engine.expectation_uploader.bulk_upload_data = platform.crash  # type: ignore[method-assign]
+    engine._fetch_expectations = lambda: platform.pending([expectation])  # type: ignore[method-assign]
+    with pytest.raises(Exception):
+        engine.run_engine()
+
+    engine.expectation_uploader.bulk_upload_data = platform.store_verdicts  # type: ignore[method-assign]
+    engine.run_engine()
+    engine.run_engine()
+
+    assert len(platform.traces) == 1
+    assert list(platform.verdicts.values()) == [["Detected"]]

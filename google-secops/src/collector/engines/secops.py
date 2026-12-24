@@ -16,6 +16,7 @@ left wait for the next cycle.
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 from pyoaev.apis.inject_expectation.model import (  # type: ignore[import-untyped]
     DetectionExpectation,
@@ -35,6 +36,7 @@ from src.source.secops_query import (
     BatchTargets,
     build_query,
     signature_date,
+    signature_values,
     time_range,
 )
 from src.source.secops_search import SecOpsSearch
@@ -161,7 +163,9 @@ class SecOpsCollectorEngine(BasicCollectorEngine):
                         expectation_id=str(expectation.inject_expectation_id),
                         is_valid=True,
                         expectation=expectation,
-                        matched_alerts=[self._alert(d, how) for d, how in matched],
+                        matched_alerts=[
+                            self._alert(d, how, expectation) for d, how in matched
+                        ],
                     )
                 )
             elif self._waited(expectation):
@@ -192,12 +196,29 @@ class SecOpsCollectorEngine(BasicCollectorEngine):
             return None
         return detection.network_match(expectation, self.config.time_window)
 
-    def _alert(self, detection: SecOpsDetection, matched_on: str) -> dict[str, Any]:
-        """What the trace of a matching detection shows: its name, link and time, and what matched."""
-        console = str(self.config.console_url).rstrip("/")
+    def _alert(
+        self, detection: SecOpsDetection, matched_on: str, expectation: Any
+    ) -> dict[str, Any]:
+        """The trace of a matching detection: its name, link and own time, and what matched."""
+        values = signature_values(expectation, {matched_on})
         return {
             "alert_name": detection.name,
-            "alert_link": f"{console}/alert?alertId={detection.id}",
+            "alert_link": self._link(detection),
             "alert_date": detection.detection_time.isoformat(),
-            "matched_on": matched_on,
+            "metadata": {
+                "matched_on": matched_on,
+                "matched_value": values[0] if values else None,
+                "detection_id": detection.id,
+                "detection_type": detection.type,
+            },
         }
+
+    def _link(self, detection: SecOpsDetection) -> str:
+        """The alert's page when the detection alerts, else its rule's detections page."""
+        console = str(self.config.console_url).rstrip("/")
+        if detection.alert_state == "ALERTING" or not detection.rule_id:
+            return f"{console}/alert?alertId={quote(detection.id)}"
+        return (
+            f"{console}/ruleDetections?ruleId={quote(detection.rule_id)}"
+            f"&selectedParentDetectionId={quote(detection.id)}"
+        )
