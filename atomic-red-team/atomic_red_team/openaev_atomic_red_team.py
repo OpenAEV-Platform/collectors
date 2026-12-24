@@ -49,6 +49,17 @@ PLATFORMS = {
 
 ALL_ARCHITECTURES = "ALL_ARCHITECTURES"
 
+PAYLOAD_EXPECTATIONS = ["PREVENTION", "DETECTION", "LOGGING"]
+# Atomic tests are endpoint command execution: the detecting/preventing security
+# platforms are endpoint agents (EDR/XDR) and the SIEM that ingests their
+# telemetry, which is also where the execution must be logged. Empty would mean
+# "any platform".
+EXPECTED_SECURITY_PLATFORMS = {
+    "DETECTION": ["EDR", "XDR", "SIEM"],
+    "LOGGING": ["EDR", "XDR", "SIEM"],
+    "PREVENTION": ["EDR", "XDR"],
+}
+
 EXECUTORS = {
     "powershell": "psh",
     "command_prompt": "cmd",
@@ -442,13 +453,10 @@ class OpenAEVAtomicRedTeam(CollectorDaemon):
                             "payload_platforms": platforms,
                             "payload_attack_patterns": [attack_pattern],
                             "payload_arguments": arguments,
-                            "payload_expectations": ["PREVENTION", "DETECTION"],
-                            # Atomic tests are endpoint command execution: the detecting/preventing
-                            # security platforms are endpoint agents (EDR/XDR) and the SIEM that
-                            # ingests their telemetry. Empty would mean "any platform".
+                            "payload_expectations": list(PAYLOAD_EXPECTATIONS),
                             "payload_expected_security_platforms": {
-                                "DETECTION": ["EDR", "XDR", "SIEM"],
-                                "PREVENTION": ["EDR", "XDR"],
+                                expectation_type: list(platform_types)
+                                for expectation_type, platform_types in EXPECTED_SECURITY_PLATFORMS.items()
                             },
                             "command_executor": EXECUTORS[
                                 atomic_test["executor"]["name"]
