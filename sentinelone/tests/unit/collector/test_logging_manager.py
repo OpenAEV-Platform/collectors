@@ -368,7 +368,11 @@ class TestLoggingManagerTraces:
             harness.process()
 
         assert [c.args[0] for c in harness.build_trace.call_args_list] == matches[:2]
-        assert len(harness.submit_traces.call_args.args[0]) == 2
+        sent = harness.submit_traces.call_args.args[0]
+        assert len(sent) == 2
+        assert all(
+            t.inject_expectation_trace_metadata["truncated"] == "true" for t in sent
+        )
         cut = [c.args[0] for c in info.call_args_list if "matching events" in c.args[0]]
         assert len(cut) == 1
         assert _id(expectation) in cut[0]
@@ -382,6 +386,10 @@ class TestLoggingManagerTraces:
             harness.process()
 
         assert not [c for c in info.call_args_list if "matching events" in c.args[0]]
+        sent = harness.submit_traces.call_args.args[0]
+        assert not any(
+            "truncated" in (t.inject_expectation_trace_metadata or {}) for t in sent
+        )
 
     def test_a_failed_trace_is_left_out_and_the_others_are_sent(self):
         harness = Harness([_expectation()])
