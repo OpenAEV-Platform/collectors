@@ -287,7 +287,7 @@ class BasicCollectorEngine:
                 error_count += 1
 
             if result:
-                # in case it is still at None due to the time window not being over
+                # result stays None for a pending or failed expectation
                 batch_results.append(result)
 
         self.logger.info(
