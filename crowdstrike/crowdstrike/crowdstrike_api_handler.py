@@ -58,9 +58,11 @@ class CrowdstrikeApiHandler:
             if not response["body"]["resources"]:
                 self.logger.warning("No alerts found.")
                 return []
-            alerts_response = self.alerts.get_alerts_v2(
-                composite_ids=response["body"]["resources"]
-            )
+            composite_ids = response["body"]["resources"]
+            alerts_response = self.alerts.get_alerts_v2(composite_ids=composite_ids)
+            # The credentials may also have been rotated between the two calls
+            if alerts_response["status_code"] == 401 and self._refresh_credentials():
+                alerts_response = self.alerts.get_alerts_v2(composite_ids=composite_ids)
             # Get detailed information for each alert
             if alerts_response["status_code"] == 200:
                 return alerts_response["body"]["resources"]

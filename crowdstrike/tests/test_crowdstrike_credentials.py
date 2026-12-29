@@ -139,6 +139,26 @@ class TestCrowdstrikeApiHandlerRotation(CredentialFilesTestCase):
         )
         new_client.query_alerts_v2.assert_called_once()
 
+    def test_unauthorized_detail_call_is_retried_with_rotated_credentials(
+        self, mock_alerts
+    ):
+        old_client, new_client = MagicMock(), MagicMock()
+        old_client.query_alerts_v2.return_value = QUERY_ALERTS_V2_SUCCESS_RESPONSE
+        old_client.get_alerts_v2.return_value = UNAUTHORIZED_RESPONSE
+        new_client.get_alerts_v2.return_value = GET_ALERTS_V2_SUCCESS_RESPONSE
+        mock_alerts.side_effect = [old_client, new_client]
+        handler = self.handler()
+        # Rotated between the alert-ID query and the detail call
+        rotated = iter([("first_id", "first_secret"), ("second_id", "second_secret")])
+        handler.credentials = MagicMock(read=lambda: next(rotated))
+
+        alerts = handler.get_alerts_v2(datetime.now())
+
+        self.assertEqual(GET_ALERTS_V2_SUCCESS_RESPONSE["body"]["resources"], alerts)
+        new_client.get_alerts_v2.assert_called_once_with(
+            composite_ids=QUERY_ALERTS_V2_SUCCESS_RESPONSE["body"]["resources"]
+        )
+
     def test_unauthorized_query_with_the_same_credentials_is_not_retried(
         self, mock_alerts
     ):
