@@ -96,15 +96,18 @@ src/
 ├── collector/                  # Generic collector, shared by every collector built from the template
 │   ├── collector.py            # BaseCollector (a pyoaev CollectorDaemon)
 │   ├── engines/basic.py        # BasicCollectorEngine: fetches, matches and uploads
+│   ├── helpers/                # Shared helpers for collectors (empty for now)
 │   ├── internals/              # ResilientUploader, and the expectation and trace uploaders
 │   ├── models/                 # Source, SourceHandler, OAEVData, TraceData, exceptions
 │   ├── protocols/              # Protocols for the data fetcher, source data, source handler and engine
 │   └── types/                  # Type aliases (SourceConfig, ExpectationsList, ...)
 ├── models/settings/            # Settings (pydantic-settings)
+│   ├── base_settings.py        # ConfigBaseSettings: base class of the settings models
 │   ├── config_loader.py        # ConfigLoader: reads src/.env, src/config.yml or the environment
 │   ├── collector_configs.py    # openaev.* and collector.* settings
 │   └── source_configs.py       # source.* settings, passed to the data fetcher
-└── img/template-logo.png       # Collector icon
+├── img/template-logo.png       # Collector icon
+└── py.typed                    # Marks the package as typed
 ```
 
 How the pieces fit:
@@ -157,7 +160,9 @@ flake8 --ignore=E,W template
 ```
 
 To fix the formatting, run `isort --profile black template` and `black template`.
-The tools are installed in the template's environment, under `template/.venv/bin/`.
+The tools are installed in the template's Poetry environment. To run them from the
+repository root, prefix each command with `poetry --project template run`, for
+example `poetry --project template run black --check template`.
 
 `mypy` and `ruff` are configured in `pyproject.toml`, but CI does not run them, and
 they currently report errors on the template. Don't add new ones in the code you

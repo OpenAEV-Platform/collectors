@@ -127,7 +127,7 @@ poetry install --with dev,test
 poetry run pytest
 ```
 
-Collectors that don't define these groups only need `poetry install`.
+Some collectors have no `test` group: use `poetry install --with dev` for those.
 
 To run a collector, copy its `config.yml.sample` to `src/config.yml`, or set its
 environment variables, then run:
