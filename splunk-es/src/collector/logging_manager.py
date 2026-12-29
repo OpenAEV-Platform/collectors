@@ -328,6 +328,13 @@ class LoggingManager:
             for match in matches[: self.max_traces]
             if (trace := self._build_trace(match, query, expectation_id, summary))
         ]
+        if len(matches) > self.max_traces:
+            # The platform then shows the number of traces as "N+".
+            for trace in traces:
+                trace.inject_expectation_trace_metadata = {
+                    **(trace.inject_expectation_trace_metadata or {}),
+                    "truncated": "true",
+                }
         if not traces:
             # The same events would fail again: do not search them every cycle.
             self._back_off(expectation_id, now)
