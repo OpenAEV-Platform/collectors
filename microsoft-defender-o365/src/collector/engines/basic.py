@@ -156,15 +156,16 @@ class BasicCollectorEngine:
     ) -> list[ExpectationResult]:
         """
         Processing a single batch of expectations through the following steps:
-        0. per expectation
         1. fetch the data using the data fetcher provided
-        2. serialize each data as OAEVData
-        3. group the expectation signatures per expectation
-        4. transform the OAEVData into alert data using signature type matching metadata
-        5. check for a match between the grouped signatures (3.) with the alert data (4.)
-        6. serialize each data as TraceData
-        7. check for a match between the expectation (0.) and the data (1.)
-        8. create the ExpectationResult using the previous match (7.) and the TraceData (6.)
+        Per expectation
+          2. group the expectation signatures per expectation
+          Per data
+            3. serialize each data as OAEVData
+            4. transform the OAEVData into alert data using signature type matching metadata
+            5. check for a match between the grouped signatures (3.) with the alert data (4.)
+            6. serialize each data as TraceData
+            7. check for a match between the expectation (0.) and the data (1.)
+          8. create the ExpectationResult using the previous match (7.) and the TraceData (6.)
         then return a list of all the results produced from the batch
         """
         batch_results = []
@@ -200,19 +201,20 @@ class BasicCollectorEngine:
 
         error_count = 0
         for expectation in batch:
+            self.logger.debug(
+                f"{LOG_PREFIX} Handling expectation {expectation} with id {expectation.inject_expectation_id}"
+            )
             try:
+                # (2) get the expectation signature groups
+                signature_groups = self.source_handler.get_expectation_signature_groups(
+                    self.signatures, expectation
+                )
+
                 matched = False
                 traces = []
                 for element in data:
-                    # (2) serialize data as oaevdata
+                    # (3) serialize data as oaevdata
                     oaev_data = self.source_handler.serialize_as_oaevdata(element)
-
-                    # (3) get the expectation signature groups
-                    signature_groups = (
-                        self.source_handler.get_expectation_signature_groups(
-                            self.signatures, expectation
-                        )
-                    )
 
                     # (4) transform the oaev data into alert data
                     alert_data = self.source_handler.get_alert_data_from_oaev_data(
