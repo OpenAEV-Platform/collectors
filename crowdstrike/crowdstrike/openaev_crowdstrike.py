@@ -143,14 +143,19 @@ class OpenAEVCrowdStrike(CollectorDaemon):
                 result_alert = matching_alerts[0]
             elif expectation.get("inject_expectation_type") == "PREVENTION":
                 # A test can raise several alerts: it is prevented as soon as one of them shows a prevention action
-                prevented_alerts = [
-                    alert
-                    for alert in matching_alerts
-                    if self.strategy.is_prevented(alert)
-                ]
-                success_or_failure = len(prevented_alerts) > 0
+                prevented_alert = next(
+                    (
+                        alert
+                        for alert in matching_alerts
+                        if self.strategy.is_prevented(alert)
+                    ),
+                    None,
+                )
+                success_or_failure = prevented_alert is not None
                 result = "Prevented" if success_or_failure else "Not Prevented"
-                result_alert = (prevented_alerts or matching_alerts)[0]
+                result_alert = (
+                    prevented_alert if success_or_failure else matching_alerts[0]
+                )
             else:
                 self.logger.warning(
                     f"Unsupported expectation type for now: {expectation.get('inject_expectation_type')}"
