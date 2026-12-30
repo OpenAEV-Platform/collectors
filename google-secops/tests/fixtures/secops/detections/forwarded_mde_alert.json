@@ -1,0 +1,57 @@
+{
+  "id": "de_5fab2d74-8e6a-4c9d-8b1f-0a4e5d6f7b8c",
+  "type": "EXTERNAL_ALERT",
+  "detectionTime": "2026-12-07T14:47:29Z",
+  "createdTime": "2026-12-07T14:47:29Z",
+  "detection": [
+    {
+      "ruleId": "",
+      "ruleName": "Microsoft Defender for Endpoint: Suspicious process",
+      "alertState": "ALERTING",
+      "ruleType": "SINGLE_EVENT"
+    }
+  ],
+  "collectionElements": [
+    {
+      "label": "e",
+      "references": [
+        {
+          "event": {
+            "metadata": {
+              "eventTimestamp": "2026-12-07T14:47:04Z",
+              "eventType": "PROCESS_LAUNCH",
+              "productName": "Microsoft-Windows-Security-Auditing",
+              "productEventType": "4688",
+              "logType": "WINEVTLOG"
+            },
+            "principal": {
+              "hostname": "win-target-01",
+              "asset": {
+                "hostname": "win-target-01"
+              },
+              "ip": [
+                "10.10.20.31"
+              ],
+              "process": {
+                "pid": "4412",
+                "file": {
+                  "fullPath": "C:\\Program Files (x86)\\Filigran\\OAEV Agent\\runtimes\\implant-5a1f3c2e-0b7d-4e8a-9c61-2f4d8b7e1a90\\oaev-implant-5a1f3c2e-0b7d-4e8a-9c61-2f4d8b7e1a90-agent-c3e9a7b1-4d2f-4f0a-8b5e-6a1d9c2e7f43.exe"
+                }
+              }
+            },
+            "target": {
+              "process": {
+                "pid": "5120",
+                "file": {
+                  "fullPath": "C:\\Windows\\System32\\cmd.exe"
+                },
+                "commandLine": "cmd.exe /d /c net user"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "source": "MICROSOFT_DEFENDER_ENDPOINT"
+}

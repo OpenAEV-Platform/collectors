@@ -1,0 +1,185 @@
+"""MVP 1 scenarios (Detection), as pending tests.
+
+One test per scenario the collector's first release must pass. Each is marked ``xfail(strict=True)`` with the
+chunk that makes it pass: when that chunk lands, the test body is written and the mark removed, and a scenario
+that passes while still marked fails the suite.
+"""
+
+import pytest
+
+
+def pending(chunk: str, what: str):  # type: ignore[no-untyped-def]
+    """Mark a scenario as waiting for its chunk."""
+    return pytest.mark.xfail(
+        reason=f"{chunk}: {what}", strict=True, raises=NotImplementedError
+    )
+
+
+# ---- Detection expectations are answered from SecOps detections ---------------------------------------------
+
+
+@pending("C5", "identifier match")
+def test_a_detection_carries_the_marker() -> None:
+    """Given a pending Detection expectation of an agent attack,
+    when a Google SecOps detection's events carry its exact identifier,
+    then the expectation is marked Detected."""
+    raise NotImplementedError
+
+
+@pending("C7", "verdicts")
+def test_prevention_expectations_are_never_answered() -> None:
+    """Given a pending Prevention expectation,
+    when a cycle runs, even with a detection carrying its identifier,
+    then no result is written for it and no search is made for it."""
+    raise NotImplementedError
+
+
+@pending("C5", "exact identifier match")
+@pytest.mark.parametrize(
+    "near_miss",
+    ["other inject, same prefix", "same inject, other agent", "marker with a suffix"],
+)
+def test_marker_must_be_present_not_merely_similar(near_miss: str) -> None:
+    """Given a pending Detection expectation,
+    when a detection carries an identifier that only looks like its own,
+    then it does not match on the identifier."""
+    raise NotImplementedError
+
+
+@pending("C5", "another attack's identifier")
+def test_another_attacks_identifier_never_matches() -> None:
+    """Given a detection carrying another attack's identifier and this attack's IP address,
+    then it does not match this expectation, on the identifier or on the address.
+    """
+    raise NotImplementedError
+
+
+@pending("C6", "IP address and host match")
+@pytest.mark.parametrize("signature", ["source IP", "target IP", "IPv6", "target host"])
+def test_ip_or_host_within_the_window_matches(signature: str) -> None:
+    """Given a pending Detection expectation without an identifier match,
+    when a detection's event names its address or host between start minus the margin and end plus it,
+    then the expectation is marked Detected."""
+    raise NotImplementedError
+
+
+@pending("C6", "time window")
+def test_same_ip_outside_the_window_does_not_match() -> None:
+    """Given a detection naming the attack's address beyond the margin,
+    then it does not match."""
+    raise NotImplementedError
+
+
+@pending("C6", "injector attacks")
+def test_injector_attack_matches_on_its_ip_address() -> None:
+    """Given a NetExec or Nmap expectation in the injectors' spelling (source_ipv4, start_time),
+    when a detection names its target address in the window,
+    then the expectation is marked Detected."""
+    raise NotImplementedError
+
+
+@pending("C6", "two attacks on one endpoint")
+def test_two_attacks_on_one_endpoint_both_match() -> None:
+    """Given two attacks on the same endpoint at the same time,
+    when one detection names that endpoint,
+    then both get an IP or host match, and the trace says which signature matched.
+    """
+    raise NotImplementedError
+
+
+@pending("C7", "a later cycle")
+def test_positive_answer_arriving_in_a_later_cycle() -> None:
+    """Given a cycle that found nothing for an expectation,
+    when a matching detection appears before the wait has passed,
+    then a later cycle marks it Detected."""
+    raise NotImplementedError
+
+
+# ---- A failed or blind look never produces a negative --------------------------------------------------------
+
+
+@pending("C7", "failures leave expectations pending")
+@pytest.mark.parametrize(
+    "cause",
+    [
+        "unreachable",
+        "server error",
+        "401",
+        "403",
+        "429",
+        "search failed",
+        "session expired",
+        "partial result",
+    ],
+)
+def test_secops_cannot_answer(cause: str) -> None:
+    """Given pending Detection expectations,
+    when the search that covers them fails,
+    then they stay pending, no result is written, and the reason is logged.
+    """
+    raise NotImplementedError
+
+
+@pending("C2", "missing access")
+def test_missing_access_is_reported() -> None:
+    """Given a service account that lacks an access,
+    when the collector starts,
+    then it reports which access is missing and writes no result."""
+    raise NotImplementedError
+
+
+# ---- Waiting for SecOps before concluding anything ------------------------------------------------------------
+
+
+@pending("C7", "the wait")
+def test_clean_miss_before_the_grace_window() -> None:
+    """Given complete searches with no match,
+    when the attack's end plus the wait has not passed,
+    then the expectation stays pending."""
+    raise NotImplementedError
+
+
+@pending("C7", "Not Detected")
+def test_not_detected_after_the_wait() -> None:
+    """Given complete searches since the attack's start with no match,
+    when the attack's end plus the wait has passed,
+    then the expectation is marked Not Detected."""
+    raise NotImplementedError
+
+
+# ---- Coverage ------------------------------------------------------------------------------------------------
+
+
+@pending("C8", "coverage within the quota")
+def test_every_expectation_is_looked_up_before_it_expires() -> None:
+    """Given more pending expectations than one search covers,
+    when cycles run within the searches allowed per cycle,
+    then every expectation is looked up at least once before it expires.
+    """
+    raise NotImplementedError
+
+
+# ---- Traces --------------------------------------------------------------------------------------------------
+
+
+@pending("C9", "evidence time")
+def test_evidence_time_is_the_events_own_time() -> None:
+    """Given a match,
+    then the trace carries the detection's own time, not the cycle's."""
+    raise NotImplementedError
+
+
+@pending("C9", "trace content")
+def test_trace_names_the_rule_links_back_and_says_what_matched() -> None:
+    """Given a match,
+     then the trace carries the rule name, a stable link to the detection, and the signature that matched
+    ."""
+    raise NotImplementedError
+
+
+@pending("C9", "crash between verdict and trace")
+def test_crash_between_verdict_and_trace() -> None:
+    """Given a verdict written and the collector stopped before its trace,
+    when the next cycle runs,
+    then the trace is written once, and no verdict is written twice."""
+    raise NotImplementedError

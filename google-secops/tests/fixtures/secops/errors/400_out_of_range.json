@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 400,
+    "message": "The time range is outside the data retention period.",
+    "status": "OUT_OF_RANGE"
+  }
+}
