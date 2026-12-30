@@ -5,7 +5,11 @@ import os
 import sys
 
 from src.collector.collector import BaseCollector
+from src.collector.engines.secops import SecOpsCollectorEngine
 from src.collector.models.source import Source
+from src.source import (  # noqa: F401  (installs the injectors' spellings)
+    signature_compat,
+)
 from src.source.secops_data_fetcher import SecOpsDataFetcher
 from src.source.secops_signatures import SUPPORTED_SIGNATURES
 from src.source.secops_source_data import SecOpsSourceData
@@ -28,6 +32,7 @@ def main() -> None:
         base_collector = BaseCollector(
             name="Google SecOps",
             source=source,
+            engine_model=SecOpsCollectorEngine,
         )
         base_collector.start()
     except KeyboardInterrupt:
