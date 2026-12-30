@@ -54,7 +54,7 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
     )
     enable_deep_visibility_search: bool = Field(
         alias="SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH",
-        default=False,
+        default=True,
         description=(
             "Allow the collector to search raw events (Deep Visibility on "
             "self-hosted, Event Search on SaaS). Used to validate static-engine "
@@ -92,7 +92,7 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
     )
     logging_enabled: bool = Field(
         alias="SENTINELONE_LOGGING_ENABLED",
-        default=False,
+        default=True,
         description="Search raw events to answer LOGGING expectations. "
         "Requires SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH.",
     )
@@ -139,19 +139,44 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
             )
         return value
 
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_blank_logging_flag(cls, data: object) -> object:
+        """Remove a blank Logging flag, so it does not count as an opt-in.
+
+        The platform sends a setting left blank in the catalog form as an empty
+        value, and Logging is only required to be usable when explicitly set.
+        """
+        if not isinstance(data, dict):
+            return data
+        keys = ("logging_enabled", "SENTINELONE_LOGGING_ENABLED")
+        return {
+            key: value
+            for key, value in data.items()
+            if key not in keys or str(value or "").strip() or value is False
+        }
+
     @model_validator(mode="after")
     def _require_deep_visibility_search(self) -> "_ConfigLoaderSentinelOne":
         """Require raw-event search when Logging is enabled.
+
+        Logging is on by default: when raw-event search is turned off and the
+        Logging flag was not set, Logging is turned off too.
 
         Logging searches raw events, and the Deep Visibility search setting is
         what allows the collector to do that. Stopping at startup shows the
         mistake at once, instead of a collector that never answers LOGGING.
 
         Raises:
-            ValueError: If Logging is enabled while raw-event search is not.
+            ValueError: If Logging is explicitly enabled while raw-event
+                search is not.
 
         """
         if self.logging_enabled and not self.enable_deep_visibility_search:
+            if "logging_enabled" not in self.model_fields_set:
+                # The model is frozen: a plain assignment is refused.
+                object.__setattr__(self, "logging_enabled", False)
+                return self
             raise ValueError(
                 "SENTINELONE_LOGGING_ENABLED is true but "
                 "SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH is not: Logging "

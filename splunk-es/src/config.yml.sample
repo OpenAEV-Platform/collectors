@@ -34,7 +34,8 @@ splunk_es:
   # retry_window: "PT20M"  # time after the recorded end date before an unmatched detection expectation is marked Not Detected (ISO 8601) - without an end date, the start date is used with a factor 1.5
   # LOGGING expectations: search raw-event indexes (not the notable index).
   # Off by default; the indexes are required when it is on.
-  # logging_enabled: true
+  # On by default, once logging_indexes is set.
+  # logging_enabled: false
   # logging_indexes: "sysmon,wineventlog"
   # Optional: replace the built-in Logging search. Placeholders: {indexes},
   # {earliest}, {latest}, {terms}, {source_ips}, {target_ips}. Must include

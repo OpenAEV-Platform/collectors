@@ -21,15 +21,30 @@ def logging_on(monkeypatch):  # type: ignore
     monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", "true")
 
 
-def test_logging_is_disabled_by_default(required_env):  # type: ignore
-    """Without the Logging settings, Logging is off with a 15-minute max interval."""
+def test_logging_is_enabled_by_default(required_env):  # type: ignore
+    """Without the Logging settings, Logging and raw-event search are on."""
+    # Act
+    config = _ConfigLoaderSentinelOne()
+
+    # Assert
+    assert config.logging_enabled is True  # noqa: S101
+    assert config.enable_deep_visibility_search is True  # noqa: S101
+    assert config.logging_max_interval == timedelta(minutes=15)  # noqa: S101
+    assert config.logging_max_traces == 50  # noqa: S101
+
+
+def test_search_off_without_logging_flag_turns_logging_off(
+    monkeypatch, required_env
+):  # type: ignore
+    """An existing setup with raw-event search off keeps starting, without Logging."""
+    # Arrange
+    monkeypatch.setenv("SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH", "false")
+
     # Act
     config = _ConfigLoaderSentinelOne()
 
     # Assert
     assert config.logging_enabled is False  # noqa: S101
-    assert config.logging_max_interval == timedelta(minutes=15)  # noqa: S101
-    assert config.logging_max_traces == 50  # noqa: S101
 
 
 def test_logging_enabled_with_deep_visibility_search_is_kept(
@@ -44,17 +59,13 @@ def test_logging_enabled_with_deep_visibility_search_is_kept(
     assert config.enable_deep_visibility_search is True  # noqa: S101
 
 
-@pytest.mark.parametrize(
-    "search", [None, "false"], ids=["search-unset", "search-false"]
-)
 def test_logging_enabled_without_deep_visibility_search_fails(
-    monkeypatch, required_env, search
+    monkeypatch, required_env
 ):  # type: ignore
     """Enabling Logging without raw-event search fails at startup with a clear message."""
     # Arrange
     monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", "true")
-    if search is not None:
-        monkeypatch.setenv("SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH", search)
+    monkeypatch.setenv("SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH", "false")
 
     # Act / Assert
     with pytest.raises(
@@ -63,10 +74,10 @@ def test_logging_enabled_without_deep_visibility_search_fails(
         _ConfigLoaderSentinelOne()
 
 
-def test_deep_visibility_search_alone_does_not_enable_logging(
+def test_deep_visibility_search_alone_enables_logging(
     monkeypatch, required_env
 ):  # type: ignore
-    """Raw-event search for Detection does not turn Logging on by itself."""
+    """Logging is on by default once raw-event search is on."""
     # Arrange
     monkeypatch.setenv("SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH", "true")
 
@@ -74,7 +85,7 @@ def test_deep_visibility_search_alone_does_not_enable_logging(
     config = _ConfigLoaderSentinelOne()
 
     # Assert
-    assert config.logging_enabled is False  # noqa: S101
+    assert config.logging_enabled is True  # noqa: S101
 
 
 def test_logging_settings_leave_detection_settings_unchanged(
@@ -97,12 +108,28 @@ def test_logging_settings_leave_detection_settings_unchanged(
 
 
 @pytest.mark.parametrize("blank", ["", "   "], ids=["empty", "whitespace"])
-def test_blank_logging_flag_means_disabled(
+def test_blank_logging_flag_means_default(
     monkeypatch, required_env, blank
 ):  # type: ignore
-    """A blank Logging flag sent by the platform is unset, so Logging is off."""
+    """A blank Logging flag sent by the platform is unset, so the default applies."""
     # Arrange
     monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", blank)
+
+    # Act
+    config = _ConfigLoaderSentinelOne()
+
+    # Assert
+    assert config.logging_enabled is True  # noqa: S101
+
+
+@pytest.mark.parametrize("blank", ["", "   "], ids=["empty", "whitespace"])
+def test_blank_logging_flag_with_search_off_keeps_logging_off(
+    monkeypatch, required_env, blank
+):  # type: ignore
+    """A blank flag is not an explicit opt-in: the collector still starts."""
+    # Arrange
+    monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", blank)
+    monkeypatch.setenv("SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH", "false")
 
     # Act
     config = _ConfigLoaderSentinelOne()
@@ -180,7 +207,7 @@ def test_invalid_logging_max_interval_fails_when_logging_is_enabled(
         _ConfigLoaderSentinelOne()
 
 
-@pytest.mark.parametrize("flag", [None, "false"], ids=["flag-unset", "flag-false"])
+@pytest.mark.parametrize("flag", ["false"], ids=["flag-false"])
 @pytest.mark.parametrize("value", ["PT2H", "soon"], ids=["over-one-hour", "type"])
 def test_invalid_logging_max_interval_is_ignored_when_logging_is_disabled(
     monkeypatch, required_env, caplog, flag, value
@@ -269,6 +296,7 @@ def test_invalid_logging_max_traces_is_ignored_when_logging_is_disabled(
 ):  # type: ignore
     """Logging off: an invalid max traces never stops the collector."""
     # Arrange
+    monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", "false")
     monkeypatch.setenv("SENTINELONE_LOGGING_MAX_TRACES", "0")
 
     # Act

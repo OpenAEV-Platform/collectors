@@ -85,14 +85,14 @@ deployment) or through a `config.yml` file (for a manual deployment). Copy the p
 | Enable Unified Alerts | `sentinelone.enable_alerts` | `SENTINELONE_ENABLE_ALERTS` | `true` | No | Also correlate Unified Alerts (behavioral / STAR / AI detections that never become Threats). SaaS only, ignored on self-hosted. If the token is refused (HTTP 401/403) the correlation is disabled for the run with a single warning; Threats keep working. |
 | Retry Window | `sentinelone.retry_window` | `SENTINELONE_RETRY_WINDOW` | `PT10M` | No | How long an expectation hit by a transient API failure (timeout, 408/429, 5xx) is held pending and re-fetched before its verdict is emitted (ISO 8601 duration). |
 | Deep Visibility Lookback | `sentinelone.deep_visibility_lookback` | `SENTINELONE_DEEP_VISIBILITY_LOOKBACK` | `P1D` | No | Lookback of the Deep Visibility / SDL file-event query, ending now (ISO 8601 duration). Keep it within the account's Deep Visibility retention. |
-| Enable Deep Visibility Search | `sentinelone.enable_deep_visibility_search` | `SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH` | `false` | No | Allow the collector to search raw events (Event Search on SaaS, Deep Visibility on self-hosted). Used to validate static-engine detections, and required by Logging. Needs the Deep Visibility permission and licence. |
-| Logging Enabled | `sentinelone.logging_enabled` | `SENTINELONE_LOGGING_ENABLED` | `false` | No | Validate LOGGING expectations by searching the raw events. Requires `SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH=true`. |
+| Enable Deep Visibility Search | `sentinelone.enable_deep_visibility_search` | `SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH` | `true` | No | Allow the collector to search raw events (Event Search on SaaS, Deep Visibility on self-hosted). Used to validate static-engine detections, and required by Logging. Needs the Deep Visibility permission and licence. |
+| Logging Enabled | `sentinelone.logging_enabled` | `SENTINELONE_LOGGING_ENABLED` | `true` | No | Validate LOGGING expectations by searching the raw events. Requires `SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH=true`. |
 | Logging Max Interval | `sentinelone.logging_max_interval` | `SENTINELONE_LOGGING_MAX_INTERVAL` | `PT15M` | No | Longest wait between two searches of the same LOGGING expectation, as an ISO 8601 duration of at most `PT1H`. |
 | Logging Max Traces | `sentinelone.logging_max_traces` | `SENTINELONE_LOGGING_MAX_TRACES` | `50` | No | Most traces sent for one LOGGING expectation, from `1` to `1000`. The strongest matching events are kept (marker, then source IP, then target IP). |
 
 With `SENTINELONE_LOGGING_ENABLED=true`, Deep Visibility search turned off or an invalid
 `SENTINELONE_LOGGING_MAX_INTERVAL` or `SENTINELONE_LOGGING_MAX_TRACES` stops the collector at startup, so the mistake
-is seen at once. With Logging off, an invalid Logging setting is ignored with a warning. A blank value means the default.
+is seen at once. With `SENTINELONE_LOGGING_ENABLED=false`, an invalid Logging setting is ignored with a warning. A blank value means the default.
 
 ## Deployment
 
@@ -213,9 +213,9 @@ On each run, the collector:
 
 A LOGGING expectation asks one question: did the action of the inject reach the logs? The collector answers it from the
 raw events that the SentinelOne agent records (process creations, file changes, DNS requests, network connections...),
-not from threats or alerts. So an inject that raised no alert can still be `Logged`. Logging is off by default: set
-`SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH=true` and `SENTINELONE_LOGGING_ENABLED=true` to turn it on. The collector
-then declares LOGGING to OpenAEV next to DETECTION and PREVENTION.
+not from threats or alerts. So an inject that raised no alert can still be `Logged`. Logging is on by default: set
+`SENTINELONE_LOGGING_ENABLED=false` to turn it off. With Deep Visibility search off and the Logging flag unset, Logging
+is off too. When on, the collector declares LOGGING to OpenAEV next to DETECTION and PREVENTION.
 
 ```mermaid
 flowchart LR

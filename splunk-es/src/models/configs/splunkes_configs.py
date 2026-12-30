@@ -105,7 +105,7 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
     )
     logging_enabled: bool = Field(
         alias="SPLUNKES_LOGGING_ENABLED",
-        default=False,
+        default=True,
         description="Search raw-event indexes to answer LOGGING expectations. "
         "Requires SPLUNKES_LOGGING_INDEXES.",
     )
@@ -232,18 +232,45 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
             )
         return self
 
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_blank_logging_flag(cls, data: object) -> object:
+        """Remove a blank Logging flag, so it does not count as an opt-in.
+
+        The platform sends a setting left blank in the catalog form as an empty
+        value, and Logging is only required to be usable when explicitly set.
+        """
+        if not isinstance(data, dict):
+            return data
+        keys = ("logging_enabled", "SPLUNKES_LOGGING_ENABLED")
+        return {
+            key: value
+            for key, value in data.items()
+            if key not in keys or str(value or "").strip() or value is False
+        }
+
     @model_validator(mode="after")
     def _require_logging_indexes(self) -> "_ConfigLoaderSplunkES":
         """Require at least one index when Logging is enabled.
+
+        Logging is on by default: without any index and with the Logging flag
+        not set, Logging is turned off so that Detection keeps running.
 
         There is no default index on purpose: searching the wrong one would
         turn every LOGGING expectation into "Not Logged".
 
         Raises:
-            ValueError: If Logging is enabled without any index.
+            ValueError: If Logging is explicitly enabled without any index.
 
         """
         if self.logging_enabled and not (self.logging_indexes or "").strip(", "):
+            if "logging_enabled" not in self.model_fields_set:
+                logging.getLogger(__name__).info(
+                    f"{LOG_PREFIX} Logging is off: set SPLUNKES_LOGGING_INDEXES "
+                    "to the raw-event indexes to search"
+                )
+                self.logging_enabled = False
+                return self
             raise ValueError(
                 "SPLUNKES_LOGGING_ENABLED is true but SPLUNKES_LOGGING_INDEXES "
                 "is empty: set the raw-event indexes to search, e.g. "

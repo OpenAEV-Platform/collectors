@@ -227,14 +227,45 @@ def test_rejected_web_base_url_error_does_not_echo_credentials(
     assert all("s3cr3t" not in message for message in messages)  # noqa: S101
 
 
-def test_logging_is_disabled_by_default(monkeypatch, required_env):  # type: ignore
-    """Without the Logging settings, Logging is off and no index is set."""
+def test_logging_without_flag_nor_index_is_off(
+    monkeypatch, required_env
+):  # type: ignore
+    """An existing setup without Logging settings keeps starting, without Logging."""
     # Act
     config = _ConfigLoaderSplunkES()
 
     # Assert
     assert config.logging_enabled is False  # noqa: S101
     assert config.logging_indexes is None  # noqa: S101
+
+
+@pytest.mark.parametrize("blank", ["", "   "], ids=["empty", "whitespace"])
+def test_blank_logging_flag_without_index_keeps_logging_off(
+    monkeypatch, required_env, blank
+):  # type: ignore
+    """A blank flag is not an explicit opt-in: the collector still starts."""
+    # Arrange
+    monkeypatch.setenv("SPLUNKES_LOGGING_ENABLED", blank)
+
+    # Act
+    config = _ConfigLoaderSplunkES()
+
+    # Assert
+    assert config.logging_enabled is False  # noqa: S101
+
+
+def test_logging_is_enabled_by_default_with_indexes(
+    monkeypatch, required_env
+):  # type: ignore
+    """Setting the indexes is enough to turn Logging on."""
+    # Arrange
+    monkeypatch.setenv("SPLUNKES_LOGGING_INDEXES", "sysmon")
+
+    # Act
+    config = _ConfigLoaderSplunkES()
+
+    # Assert
+    assert config.logging_enabled is True  # noqa: S101
 
 
 def test_logging_indexes_are_kept_as_written(monkeypatch, required_env):  # type: ignore
@@ -446,7 +477,7 @@ INVALID_LOGGING_IDS = [
 ]
 
 
-@pytest.mark.parametrize("flag", [None, "false"], ids=["flag-unset", "flag-false"])
+@pytest.mark.parametrize("flag", ["false"], ids=["flag-false"])
 @pytest.mark.parametrize(
     ("variable", "value", "field", "default"),
     INVALID_LOGGING_SETTINGS,
