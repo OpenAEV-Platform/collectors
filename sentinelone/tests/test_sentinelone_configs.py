@@ -207,7 +207,7 @@ def test_invalid_logging_max_interval_fails_when_logging_is_enabled(
         _ConfigLoaderSentinelOne()
 
 
-@pytest.mark.parametrize("flag", ["false"], ids=["flag-false"])
+@pytest.mark.parametrize("flag", [None, "false"], ids=["flag-unset", "flag-false"])
 @pytest.mark.parametrize("value", ["PT2H", "soon"], ids=["over-one-hour", "type"])
 def test_invalid_logging_max_interval_is_ignored_when_logging_is_disabled(
     monkeypatch, required_env, caplog, flag, value
@@ -223,11 +223,12 @@ def test_invalid_logging_max_interval_is_ignored_when_logging_is_disabled(
         config = _ConfigLoaderSentinelOne()
 
     # Assert
-    assert config.logging_enabled is False  # noqa: S101
+    # Unset means on (raw-event search is on by default).
+    assert config.logging_enabled is (flag is None)  # noqa: S101
     assert config.logging_max_interval == timedelta(minutes=15)  # noqa: S101
     assert (  # noqa: S101
         "SENTINELONE_LOGGING_MAX_INTERVAL is invalid but "
-        "SENTINELONE_LOGGING_ENABLED is not true"
+        "SENTINELONE_LOGGING_ENABLED is not set to true"
     ) in caplog.text
 
 
@@ -296,7 +297,6 @@ def test_invalid_logging_max_traces_is_ignored_when_logging_is_disabled(
 ):  # type: ignore
     """Logging off: an invalid max traces never stops the collector."""
     # Arrange
-    monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", "false")
     monkeypatch.setenv("SENTINELONE_LOGGING_MAX_TRACES", "0")
 
     # Act
@@ -307,5 +307,16 @@ def test_invalid_logging_max_traces_is_ignored_when_logging_is_disabled(
     assert config.logging_max_traces == 50  # noqa: S101
     assert (  # noqa: S101
         "SENTINELONE_LOGGING_MAX_TRACES is invalid but "
-        "SENTINELONE_LOGGING_ENABLED is not true"
+        "SENTINELONE_LOGGING_ENABLED is not set to true"
     ) in caplog.text
+
+
+def test_numeric_zero_logging_flag_keeps_logging_off(
+    required_env,
+):  # type: ignore
+    """A 0 written in config.yml is an explicit "off"."""
+    # Act
+    config = _ConfigLoaderSentinelOne.model_validate({"logging_enabled": 0})
+
+    # Assert
+    assert config.logging_enabled is False  # noqa: S101

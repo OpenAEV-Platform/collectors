@@ -103,9 +103,9 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
         "Must include '| table _time' for proper alert parsing. "
         "Leave empty to use the default query.",
     )
-    logging_enabled: bool = Field(
+    logging_enabled: Optional[bool] = Field(
         alias="SPLUNKES_LOGGING_ENABLED",
-        default=True,
+        default=None,
         description="Search raw-event indexes to answer LOGGING expectations. "
         "Requires SPLUNKES_LOGGING_INDEXES.",
     )
@@ -232,23 +232,6 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
             )
         return self
 
-    @model_validator(mode="before")
-    @classmethod
-    def _drop_blank_logging_flag(cls, data: object) -> object:
-        """Remove a blank Logging flag, so it does not count as an opt-in.
-
-        The platform sends a setting left blank in the catalog form as an empty
-        value, and Logging is only required to be usable when explicitly set.
-        """
-        if not isinstance(data, dict):
-            return data
-        keys = ("logging_enabled", "SPLUNKES_LOGGING_ENABLED")
-        return {
-            key: value
-            for key, value in data.items()
-            if key not in keys or str(value or "").strip() or value is False
-        }
-
     @model_validator(mode="after")
     def _require_logging_indexes(self) -> "_ConfigLoaderSplunkES":
         """Require at least one index when Logging is enabled.
@@ -263,14 +246,15 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
             ValueError: If Logging is explicitly enabled without any index.
 
         """
-        if self.logging_enabled and not (self.logging_indexes or "").strip(", "):
-            if "logging_enabled" not in self.model_fields_set:
+        has_index = bool((self.logging_indexes or "").strip(", "))
+        if self.logging_enabled is None:
+            if not has_index:
                 logging.getLogger(__name__).info(
                     f"{LOG_PREFIX} Logging is off: set SPLUNKES_LOGGING_INDEXES "
                     "to the raw-event indexes to search"
                 )
-                self.logging_enabled = False
-                return self
+            self.logging_enabled = has_index
+        if self.logging_enabled and not has_index:
             raise ValueError(
                 "SPLUNKES_LOGGING_ENABLED is true but SPLUNKES_LOGGING_INDEXES "
                 "is empty: set the raw-event indexes to search, e.g. "
@@ -284,7 +268,7 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
     def _ignore_invalid_logging_setting_when_disabled(
         cls, value: object, handler: ValidatorFunctionWrapHandler, info: ValidationInfo
     ) -> object:
-        """Fail on an invalid Logging setting only when Logging is enabled.
+        """Fail on an invalid Logging setting only when Logging is set to true.
 
         Enabled, an invalid setting stops the collector at startup, like an
         invalid Detection setting: the mistake is seen at once. Disabled, it
@@ -305,10 +289,10 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
             return handler(value)
         except ValidationError as e:
             # Missing: the flag itself is invalid and already fails the config.
-            if info.data.get("logging_enabled", True) is not False:
+            if info.data.get("logging_enabled", True) is True:
                 raise
             logging.getLogger(__name__).warning(
                 f"{LOG_PREFIX} {field.alias} is invalid but SPLUNKES_LOGGING_ENABLED "
-                f"is not true: it is ignored ({e.errors()[0]['msg']})"
+                f"is not set to true: it is ignored ({e.errors()[0]['msg']})"
             )
             return field.get_default(call_default_factory=True)

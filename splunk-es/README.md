@@ -106,7 +106,7 @@ be left empty. When both are set, the token is used and the username and passwor
 (`COLLECTOR_LOG_LEVEL=info`) says which method is in effect.
 
 With `SPLUNK_ES_LOGGING_ENABLED=true`, a missing index list or an invalid `SPLUNK_ES_LOGGING_MAX_INTERVAL` or
-`SPLUNK_ES_LOGGING_MAX_TRACES` stops the collector at startup, so the mistake is seen at once. With `SPLUNK_ES_LOGGING_ENABLED=false`, an invalid value is ignored with a
+`SPLUNK_ES_LOGGING_MAX_TRACES` stops the collector at startup, so the mistake is seen at once. With `SPLUNK_ES_LOGGING_ENABLED` not set to `true`, an invalid value is ignored with a
 warning. `SPLUNK_ES_LOGGING_QUERY_TEMPLATE` is checked at startup even with Logging off: an unknown
 placeholder stops the collector, Detection included. Leave it empty when Logging is off.
 
@@ -280,7 +280,10 @@ with neither a start date nor an end date are not searched and are left for Open
 
 A LOGGING expectation asks one question: did the action of the inject reach the logs? The collector answers it from the
 raw events (Sysmon, Windows event logs, firewall logs, ...), not from the notable events. Logging is on by default:
-set `SPLUNK_ES_LOGGING_INDEXES` to use it. Without any index and with the flag unset, Logging is off. When on, the collector declares LOGGING
+set `SPLUNK_ES_LOGGING_INDEXES` to use it. Without any index and with the flag unset, Logging is off. 
+> **Upgrading:** a collector whose indexes are set now runs Logging unless `SPLUNK_ES_LOGGING_ENABLED=false`.
+
+When on, the collector declares LOGGING
 to OpenAEV next to DETECTION and PREVENTION.
 
 ```mermaid

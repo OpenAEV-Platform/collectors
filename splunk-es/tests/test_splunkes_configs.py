@@ -477,7 +477,7 @@ INVALID_LOGGING_IDS = [
 ]
 
 
-@pytest.mark.parametrize("flag", ["false"], ids=["flag-false"])
+@pytest.mark.parametrize("flag", [None, "false"], ids=["flag-unset", "flag-false"])
 @pytest.mark.parametrize(
     ("variable", "value", "field", "default"),
     INVALID_LOGGING_SETTINGS,
@@ -499,7 +499,7 @@ def test_invalid_logging_setting_is_ignored_when_logging_is_disabled(
     # Assert
     assert config.logging_enabled is False  # noqa: S101
     assert getattr(config, field) == default  # noqa: S101
-    assert f"{variable} is invalid but SPLUNKES_LOGGING_ENABLED is not true" in (
+    assert f"{variable} is invalid but SPLUNKES_LOGGING_ENABLED is not set to true" in (
         caplog.text
     )  # noqa: S101
 
