@@ -90,9 +90,9 @@ deployment) or through a `config.yml` file (for a manual deployment). Copy the p
 | Logging Max Interval | `sentinelone.logging_max_interval` | `SENTINELONE_LOGGING_MAX_INTERVAL` | `PT15M` | No | Longest wait between two searches of the same LOGGING expectation, as an ISO 8601 duration of at most `PT1H`. |
 | Logging Max Traces | `sentinelone.logging_max_traces` | `SENTINELONE_LOGGING_MAX_TRACES` | `50` | No | Most traces sent for one LOGGING expectation, from `1` to `1000`. The strongest matching events are kept (marker, then source IP, then target IP). |
 
-With `SENTINELONE_LOGGING_ENABLED=true`, Deep Visibility search turned off or an invalid
+With Logging on, an invalid
 `SENTINELONE_LOGGING_MAX_INTERVAL` or `SENTINELONE_LOGGING_MAX_TRACES` stops the collector at startup, so the mistake
-is seen at once. With `SENTINELONE_LOGGING_ENABLED` not set to `true`, an invalid Logging setting is ignored with a warning. A blank value means the default.
+is seen at once. With Logging off, an invalid Logging setting is ignored with a warning. A blank value means the default.
 
 ## Deployment
 
@@ -214,14 +214,8 @@ On each run, the collector:
 A LOGGING expectation asks one question: did the action of the inject reach the logs? The collector answers it from the
 raw events that the SentinelOne agent records (process creations, file changes, DNS requests, network connections...),
 not from threats or alerts. So an inject that raised no alert can still be `Logged`. Logging is on by default: set
-`SENTINELONE_LOGGING_ENABLED=false` to turn it off. With Deep Visibility search off and the Logging flag unset, Logging
-is off too. 
-> **Upgrading:** a collector with no Logging setting now searches raw events, for Logging and for static-engine
-> detections. The token and licence need Deep Visibility access, otherwise Logging expectations can end as
-> `Not Logged`. To keep the previous behaviour, set `SENTINELONE_LOGGING_ENABLED=false` and
-> `SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH=false`.
-
-When on, the collector declares LOGGING to OpenAEV next to DETECTION and PREVENTION.
+`SENTINELONE_LOGGING_ENABLED=false` to turn it off. It is also off when Deep Visibility search is off. The collector
+then declares LOGGING to OpenAEV next to DETECTION and PREVENTION.
 
 ```mermaid
 flowchart LR
@@ -286,7 +280,7 @@ At startup and while running, Logging reacts to errors as follows:
 
 | Situation                                                                       | What happens                                                                   |
 |---------------------------------------------------------------------------------|--------------------------------------------------------------------------------|
-| Logging enabled with Deep Visibility search off, or an invalid max interval or max traces | The collector does not start (configuration error).                     |
+| Logging enabled with an invalid max interval or max traces                      | The collector does not start (configuration error).                     |
 | SentinelOne answers 401 or 403 to a Logging search                              | Logging stops until the collector restarts and LOGGING is withdrawn.           |
 | SentinelOne answers 429 (rate limit)                                            | The Logging pass stops until the next run.                                     |
 | SentinelOne error, timeout, or events that cannot be read                       | A warning is logged and the expectation is searched again later.               |

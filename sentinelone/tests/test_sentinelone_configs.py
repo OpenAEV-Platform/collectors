@@ -22,29 +22,14 @@ def logging_on(monkeypatch):  # type: ignore
 
 
 def test_logging_is_enabled_by_default(required_env):  # type: ignore
-    """Without the Logging settings, Logging and raw-event search are on."""
+    """Without the Logging settings, Logging is on with a 15-minute max interval."""
     # Act
     config = _ConfigLoaderSentinelOne()
 
     # Assert
     assert config.logging_enabled is True  # noqa: S101
-    assert config.enable_deep_visibility_search is True  # noqa: S101
     assert config.logging_max_interval == timedelta(minutes=15)  # noqa: S101
     assert config.logging_max_traces == 50  # noqa: S101
-
-
-def test_search_off_without_logging_flag_turns_logging_off(
-    monkeypatch, required_env
-):  # type: ignore
-    """An existing setup with raw-event search off keeps starting, without Logging."""
-    # Arrange
-    monkeypatch.setenv("SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH", "false")
-
-    # Act
-    config = _ConfigLoaderSentinelOne()
-
-    # Assert
-    assert config.logging_enabled is False  # noqa: S101
 
 
 def test_logging_enabled_with_deep_visibility_search_is_kept(
@@ -59,33 +44,21 @@ def test_logging_enabled_with_deep_visibility_search_is_kept(
     assert config.enable_deep_visibility_search is True  # noqa: S101
 
 
-def test_logging_enabled_without_deep_visibility_search_fails(
-    monkeypatch, required_env
+@pytest.mark.parametrize("flag", [None, "", "true"], ids=["unset", "blank", "true"])
+def test_logging_enabled_without_deep_visibility_search_is_off(
+    monkeypatch, required_env, flag
 ):  # type: ignore
-    """Enabling Logging without raw-event search fails at startup with a clear message."""
+    """Without raw-event search, the collector starts with Logging off."""
     # Arrange
-    monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", "true")
     monkeypatch.setenv("SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH", "false")
-
-    # Act / Assert
-    with pytest.raises(
-        ValidationError, match="SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH is not"
-    ):
-        _ConfigLoaderSentinelOne()
-
-
-def test_deep_visibility_search_alone_enables_logging(
-    monkeypatch, required_env
-):  # type: ignore
-    """Logging is on by default once raw-event search is on."""
-    # Arrange
-    monkeypatch.setenv("SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH", "true")
+    if flag is not None:
+        monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", flag)
 
     # Act
     config = _ConfigLoaderSentinelOne()
 
     # Assert
-    assert config.logging_enabled is True  # noqa: S101
+    assert config.logging_enabled is False  # noqa: S101
 
 
 def test_logging_settings_leave_detection_settings_unchanged(
@@ -108,10 +81,10 @@ def test_logging_settings_leave_detection_settings_unchanged(
 
 
 @pytest.mark.parametrize("blank", ["", "   "], ids=["empty", "whitespace"])
-def test_blank_logging_flag_means_default(
+def test_blank_logging_flag_means_enabled(
     monkeypatch, required_env, blank
 ):  # type: ignore
-    """A blank Logging flag sent by the platform is unset, so the default applies."""
+    """A blank Logging flag sent by the platform is unset, so Logging is on."""
     # Arrange
     monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", blank)
 
@@ -120,22 +93,6 @@ def test_blank_logging_flag_means_default(
 
     # Assert
     assert config.logging_enabled is True  # noqa: S101
-
-
-@pytest.mark.parametrize("blank", ["", "   "], ids=["empty", "whitespace"])
-def test_blank_logging_flag_with_search_off_keeps_logging_off(
-    monkeypatch, required_env, blank
-):  # type: ignore
-    """A blank flag is not an explicit opt-in: the collector still starts."""
-    # Arrange
-    monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", blank)
-    monkeypatch.setenv("SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH", "false")
-
-    # Act
-    config = _ConfigLoaderSentinelOne()
-
-    # Assert
-    assert config.logging_enabled is False  # noqa: S101
 
 
 @pytest.mark.parametrize("value", [None, "", "   "], ids=["unset", "empty", "blank"])
@@ -207,15 +164,13 @@ def test_invalid_logging_max_interval_fails_when_logging_is_enabled(
         _ConfigLoaderSentinelOne()
 
 
-@pytest.mark.parametrize("flag", [None, "false"], ids=["flag-unset", "flag-false"])
 @pytest.mark.parametrize("value", ["PT2H", "soon"], ids=["over-one-hour", "type"])
 def test_invalid_logging_max_interval_is_ignored_when_logging_is_disabled(
-    monkeypatch, required_env, caplog, flag, value
+    monkeypatch, required_env, caplog, value
 ):  # type: ignore
     """Logging off: an invalid Logging setting never stops the collector."""
     # Arrange
-    if flag is not None:
-        monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", flag)
+    monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", "false")
     monkeypatch.setenv("SENTINELONE_LOGGING_MAX_INTERVAL", value)
 
     # Act
@@ -223,12 +178,11 @@ def test_invalid_logging_max_interval_is_ignored_when_logging_is_disabled(
         config = _ConfigLoaderSentinelOne()
 
     # Assert
-    # Unset means on (raw-event search is on by default).
-    assert config.logging_enabled is (flag is None)  # noqa: S101
+    assert config.logging_enabled is False  # noqa: S101
     assert config.logging_max_interval == timedelta(minutes=15)  # noqa: S101
     assert (  # noqa: S101
         "SENTINELONE_LOGGING_MAX_INTERVAL is invalid but "
-        "SENTINELONE_LOGGING_ENABLED is not set to true"
+        "SENTINELONE_LOGGING_ENABLED is not true"
     ) in caplog.text
 
 
@@ -297,6 +251,7 @@ def test_invalid_logging_max_traces_is_ignored_when_logging_is_disabled(
 ):  # type: ignore
     """Logging off: an invalid max traces never stops the collector."""
     # Arrange
+    monkeypatch.setenv("SENTINELONE_LOGGING_ENABLED", "false")
     monkeypatch.setenv("SENTINELONE_LOGGING_MAX_TRACES", "0")
 
     # Act
@@ -307,16 +262,5 @@ def test_invalid_logging_max_traces_is_ignored_when_logging_is_disabled(
     assert config.logging_max_traces == 50  # noqa: S101
     assert (  # noqa: S101
         "SENTINELONE_LOGGING_MAX_TRACES is invalid but "
-        "SENTINELONE_LOGGING_ENABLED is not set to true"
+        "SENTINELONE_LOGGING_ENABLED is not true"
     ) in caplog.text
-
-
-def test_numeric_zero_logging_flag_keeps_logging_off(
-    required_env,
-):  # type: ignore
-    """A 0 written in config.yml is an explicit "off"."""
-    # Act
-    config = _ConfigLoaderSentinelOne.model_validate({"logging_enabled": 0})
-
-    # Assert
-    assert config.logging_enabled is False  # noqa: S101

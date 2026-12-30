@@ -2,7 +2,6 @@
 
 import logging
 from datetime import timedelta
-from typing import Optional
 
 from pydantic import (
     Field,
@@ -91,9 +90,9 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
         default=False,
         description="Disable ignoring OpenAEV expectations without a proper end dates.",
     )
-    logging_enabled: Optional[bool] = Field(
+    logging_enabled: bool = Field(
         alias="SENTINELONE_LOGGING_ENABLED",
-        default=None,
+        default=True,
         description="Search raw events to answer LOGGING expectations. "
         "Requires SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH.",
     )
@@ -142,33 +141,14 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
 
     @model_validator(mode="after")
     def _require_deep_visibility_search(self) -> "_ConfigLoaderSentinelOne":
-        """Require raw-event search when Logging is enabled.
-
-        Logging is on by default: when raw-event search is turned off and the
-        Logging flag was not set, Logging is turned off too.
-
-        Logging searches raw events, and the Deep Visibility search setting is
-        what allows the collector to do that. Stopping at startup shows the
-        mistake at once, instead of a collector that never answers LOGGING.
-
-        Raises:
-            ValueError: If Logging is explicitly enabled while raw-event
-                search is not.
-
-        """
-        if self.logging_enabled is None:
-            # Unset: on when raw events can be searched. The model is frozen,
-            # so a plain assignment is refused.
-            object.__setattr__(
-                self, "logging_enabled", self.enable_deep_visibility_search
-            )
+        """Turn Logging off when raw-event search is off: Logging needs it."""
         if self.logging_enabled and not self.enable_deep_visibility_search:
-            raise ValueError(
-                "SENTINELONE_LOGGING_ENABLED is true but "
-                "SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH is not: Logging "
-                "searches raw events, so set both to true (the token needs the "
-                "Deep Visibility permission)"
+            logging.getLogger(__name__).info(
+                f"{LOG_PREFIX} Logging is off: it needs "
+                "SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH=true"
             )
+            # The model is frozen: a plain assignment is refused.
+            object.__setattr__(self, "logging_enabled", False)
         return self
 
     # Defined last on purpose: it wraps the other validators of this field.
@@ -177,7 +157,7 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
     def _ignore_invalid_logging_setting_when_disabled(
         cls, value: object, handler: ValidatorFunctionWrapHandler, info: ValidationInfo
     ) -> object:
-        """Fail on an invalid Logging setting only when Logging is set to true.
+        """Fail on an invalid Logging setting only when Logging is enabled.
 
         Enabled, an invalid setting stops the collector at startup, like an
         invalid Detection setting: the mistake is seen at once. Disabled, it
@@ -198,11 +178,11 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
             return handler(value)
         except ValidationError as e:
             # Missing: the flag itself is invalid and already fails the config.
-            if info.data.get("logging_enabled", True) is True:
+            if info.data.get("logging_enabled", True) is not False:
                 raise
             logging.getLogger(__name__).warning(
                 f"{LOG_PREFIX} {field.alias} is invalid but "
-                "SENTINELONE_LOGGING_ENABLED is not set to true: it is ignored "
+                "SENTINELONE_LOGGING_ENABLED is not true: it is ignored "
                 f"({e.errors()[0]['msg']})"
             )
             return field.get_default(call_default_factory=True)
