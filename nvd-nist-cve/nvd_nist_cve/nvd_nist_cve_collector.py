@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Generator, Optional
@@ -131,6 +132,60 @@ class NvdNistCveCollector(CollectorDaemon):
         urls = [ref.get("url") for ref in references if ref.get("url")]
         return list(dict.fromkeys(urls))
 
+    @staticmethod
+    def format_affected_products(configurations: Optional[list]) -> list[dict]:
+        """
+        Build the affected products of a NIST CVE from its configurations.
+        Only the vulnerable cpeMatch entries are kept. Vendor and product are
+        fields 4 and 5 of the CPE 2.3 string (cpe:2.3:part:vendor:product:version:...).
+        When the CPE carries a concrete version and no range bound is set, the
+        version is used as both the including start and the including end.
+        :param configurations: The 'configurations' list of a NIST CVE (optional).
+        :return: List of unique affected product dictionaries for OpenAEV API.
+        """
+        affected_products = []
+        for configuration in configurations or []:
+            for node in configuration.get("nodes") or []:
+                for cpe_match in node.get("cpeMatch") or []:
+                    if cpe_match.get("vulnerable") is not True:
+                        continue
+                    criteria = cpe_match.get("criteria")
+                    if not criteria:
+                        continue
+                    # A CPE field may hold an escaped colon (\:): split on bare colons only.
+                    parts = re.split(r"(?<!\\):", criteria)
+                    if len(parts) < 6:
+                        continue
+                    product = {
+                        "vendor": parts[3],
+                        "product": parts[4],
+                        "cpe": criteria,
+                        "version_start_including": cpe_match.get(
+                            "versionStartIncluding"
+                        ),
+                        "version_start_excluding": cpe_match.get(
+                            "versionStartExcluding"
+                        ),
+                        "version_end_including": cpe_match.get("versionEndIncluding"),
+                        "version_end_excluding": cpe_match.get("versionEndExcluding"),
+                    }
+                    version = parts[5]
+                    has_range = any(
+                        product[key] is not None
+                        for key in (
+                            "version_start_including",
+                            "version_start_excluding",
+                            "version_end_including",
+                            "version_end_excluding",
+                        )
+                    )
+                    if version not in ("*", "-", "") and not has_range:
+                        product["version_start_including"] = version
+                        product["version_end_including"] = version
+                    if product not in affected_products:
+                        affected_products.append(product)
+        return affected_products
+
     def __filter_and_format_cve(self, datas: dict) -> list[dict]:
         """
         Filter and format CVE data from NIST CVE API response to match OpenAEV API format.
@@ -177,6 +232,9 @@ class NvdNistCveCollector(CollectorDaemon):
                     ),
                     "cve_reference_urls": self.__extract_unique_urls(
                         data["cve"].get("references")
+                    ),
+                    "cve_affected_products": self.format_affected_products(
+                        data["cve"].get("configurations")
                     ),
                 }
             )

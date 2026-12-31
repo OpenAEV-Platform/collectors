@@ -48,7 +48,7 @@ def test_marker_and_ips_build_one_or_group():
     assert query.spl == (  # noqa: S101
         f"search index IN (sysmon) earliest={START_EPOCH} latest={END_EPOCH + 1} "
         f'("{MARKER}" OR "{MARKER_URL}" OR "192.168.56.10" OR "192.168.56.1")'
-        " | table _time, index, host, sourcetype, _raw"
+        " | table _time, index, host, sourcetype, _cd, _raw"
     )
     assert query.marker_values == [MARKER, MARKER_URL]  # noqa: S101
     assert query.source_ips == ["192.168.56.10"]  # noqa: S101

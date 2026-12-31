@@ -388,6 +388,67 @@ def test_create_users_counts_each_member_outcome():
     }
 
 
+def test_create_groups_continues_after_a_member_that_fails_to_upsert():
+    """A member the platform refuses is counted as failed, and the other
+    members and the next groups are collected."""
+    import asyncio
+
+    collector = _collector()
+    collector.create_identities = True
+    collector._upsert_identity = MagicMock()
+
+    def upsert(user):
+        if user["user_email"] == "refused@example.com":
+            raise RuntimeError("403: refused")
+        return {"user_id": f"id-{user['user_firstname']}"}
+
+    collector.api.user.upsert.side_effect = upsert
+    first_group = MagicMock()
+    first_group.members.get = AsyncMock(
+        return_value=_page([_user("alice"), _user("refused"), _user("bob")])
+    )
+    second_group = MagicMock()
+    second_group.members.get = AsyncMock(return_value=_page([_user("carol")]))
+    graph_client = MagicMock()
+    graph_client.groups.get = AsyncMock(
+        return_value=_page([_group("g1"), _group("g2")])
+    )
+    graph_client.groups.by_group_id.side_effect = {
+        "g1": first_group,
+        "g2": second_group,
+    }.__getitem__
+
+    totals = asyncio.run(collector.create_groups(graph_client))
+
+    assert totals == {"groups": 2, "upserted": 3, "failed": 1}
+    assert [c.args[3] for c in collector._upsert_identity.call_args_list] == [
+        "id-alice",
+        "id-bob",
+        "id-carol",
+    ]
+    collector.logger.warning.assert_called_once()
+
+
+def test_collect_does_not_blame_missing_mail_when_members_failed():
+    import asyncio
+
+    collector = _collector()
+    collector.api.user.upsert.side_effect = RuntimeError("403: refused")
+    no_mail = _user("nomail")
+    no_mail.mail = None
+    members_builder = MagicMock()
+    members_builder.get = AsyncMock(return_value=_page([_user("alice"), no_mail]))
+    graph_client = MagicMock()
+    graph_client.groups.get = AsyncMock(return_value=_page([_group("g1")]))
+    graph_client.groups.by_group_id.return_value.members = members_builder
+
+    asyncio.run(collector._collect(_AsyncCredential(), graph_client))
+
+    assert "1 failed" in collector.logger.info.call_args.args[0]
+    collector.logger.warning.assert_called_once()
+    assert "Failed to upsert" in collector.logger.warning.call_args.args[0]
+
+
 def test_collect_logs_end_of_run_counts():
     import asyncio
 

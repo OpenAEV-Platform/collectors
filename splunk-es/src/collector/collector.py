@@ -224,7 +224,8 @@ class Collector(CollectorDaemon):  # type: ignore[misc]
             return
         self.logger.info(
             f"{LOG_PREFIX} Logging expectations enabled on "
-            f"{len([name for name in indexes.split(',') if name.strip()])} indexes"
+            f"{len([name for name in indexes.split(',') if name.strip()])} indexes, "
+            f"max traces {self.config_instance.splunk_es.logging_max_traces}"
         )
 
     def _logging_indexes_searchable(self, indexes: str) -> bool:
@@ -299,6 +300,7 @@ class Collector(CollectorDaemon):  # type: ignore[misc]
             trace_builder=LoggingTraceBuilder(self.config_instance),
             period=self.config_instance.collector.period,  # type: ignore[arg-type]
             max_interval=splunk_es.logging_max_interval,
+            max_traces=splunk_es.logging_max_traces,
             on_suspend=self._withdraw_logging,
         )
 

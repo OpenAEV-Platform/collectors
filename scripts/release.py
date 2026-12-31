@@ -94,7 +94,6 @@ def github_request_json(
     return data
 
 
-os.environ["DRONE_COMMIT_AUTHOR"] = "Filigran-Automation"
 os.environ["GIT_AUTHOR_NAME"] = "Filigran Automation"
 os.environ["GIT_AUTHOR_EMAIL"] = "automation@filigran.io"
 os.environ["GIT_COMMITTER_NAME"] = "Filigran Automation"

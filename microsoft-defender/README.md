@@ -31,7 +31,7 @@ OpenAEV (Breach and Attack Simulation) raises "expectations" each time it execut
 endpoint: a DETECTION expectation (the security product should raise an alert) and/or a PREVENTION expectation (the
 security product should block the action). This collector connects to Microsoft Defender for Endpoint through the
 Microsoft Graph API, registers a `SecurityPlatform` of type `EDR`, and periodically reconciles those expectations with
-the alerts produced by Defender, marking each expectation as detected/not detected and prevented/not prevented and
+the alerts produced by Defender, marking each matched expectation as detected and prevented/not prevented and
 attaching a trace that links back to the originating Defender alert.
 
 ## Requirements
@@ -80,7 +80,7 @@ The collector is configured either through environment variables (recommended, r
 | Filter service source | `source.filter_service_source` | `SOURCE_FILTER_SERVICE_SOURCE` | microsoftDefenderForEndpoint | No | Value used to filter Microsoft Graph security alerts down to Defender for Endpoint alerts
 | Rate limit requests per minute | `source.rate_limit_requests_per_minute` | `SOURCE_RATE_LIMIT_REQUESTS_PER_MINUTE` | 150 | No | Maximum number of Microsoft Graph API requests issued per minute (must be >= 1)
 | Max fetch retries | `source.max_fetch_retries` | `SOURCE_MAX_FETCH_RETRIES` | 5 | No | Maximum number of retries when fetching data from Microsoft Graph fails transiently
-| Retry window | `source.retry_window` | `SOURCE_RETRY_WINDOW` | PT20M | No | Time after the recorded end date before invalidating an expectation (ISO 8601 format) - if the end date is not available, the start date is used with a factor 1.5 on the retry window (until the end date is available)
+| Retry window | `source.retry_window` | `SOURCE_RETRY_WINDOW` | PT20M | No | Time after the recorded end date after which a processing error is logged as left to the platform expiration (ISO 8601 format) - if the end date is not available, the start date is used with a factor 1.5 on the retry window (until the end date is available). Unmatched expectations stay pending until the platform expires them
 
 ## Deployment
 
@@ -180,21 +180,28 @@ On each run, the collector:
    `ipv4_address` / `ipv6_address` (fuzzy, score 80). Values are compared in lowercase because the query lowercases file
    names.
 4. Updates each matched expectation:
-   - DETECTION: marked `Detected` when a matching alert is found, otherwise `Not Detected` once the expectation expires.
-   - PREVENTION: marked `Prevented` when the matching evidence `LastRemediationState` is one of `Prevented`, `Blocked`,
-     or `Remediated`, otherwise `Not Prevented`.
+   - DETECTION: marked `Detected` when a matching alert is found, otherwise left pending until the platform expires it.
+   - PREVENTION: marked `Prevented` when an alert evidence that itself matches the expectation has a `detectionStatus`
+     or `remediationStatus` of `prevented`, `blocked` or `remediated`, otherwise `Not Prevented`. The alert triage
+     status (`new`, `inProgress`, `resolved`) is never used: an alert Defender only detected stays `Not Prevented` once
+     an analyst or an automated investigation handles it.
 5. Creates an expectation trace for each match, including the alert title and a direct link to the alert in the Defender
    portal (`https://security.microsoft.com/alerts/<AlertId>`).
 
-Expectations that remain unmatched after the 45-minute window are marked as failed (`Not Detected` / `Not Prevented`).
+The collector never writes a miss: an expectation with no matching alert stays pending, so a late alert can still be
+credited, until the platform expires it.
 
 ## Required permissions and API endpoints
 
 - Required permission: an Entra ID (Azure AD) application with the Microsoft Graph **`SecurityAlert.Read.All`**
   application permission, with admin consent granted.
+- Optional permission: **`ThreatHunting.Read.All`** (application, admin consent) enables the drill-down below; without
+  it the drill-down is skipped (one warning per fetch) and matching works on the alert evidences alone.
 - API endpoints used:
   - `POST https://login.microsoftonline.com/<tenant_id>/oauth2/v2.0/token` (OAuth2 client-credentials authentication)
   - `GET /security/alerts_v2` (Microsoft Graph Security Alerts v2)
+  - `POST /security/runHuntingQuery` (advanced hunting drill-down, only for alerts whose process evidences name a child
+    tool and no implant, or alerts with device evidence only such as custom detections)
 - Reference: [Microsoft Graph permissions reference](https://learn.microsoft.com/en-us/graph/permissions-reference) and
   [alerts v2](https://learn.microsoft.com/en-us/graph/api/resources/security-alert).
 
@@ -208,5 +215,19 @@ graph query, and the matching decisions. A common cause of "nothing detected" is
 - The collector only reads recent activity (a 45-minute sliding window); it is designed to validate expectations shortly
   after an inject runs, not to back-fill historical data.
 - Only `File` and `Process` evidence types are considered when correlating alerts with the implant process tree.
+- Process evidences of one alert are chained by device, `processId` / `parentProcessId` and the parent creation time:
+  a child tool (`reg.exe`, `cmd.exe`) whose ancestor is the implant matches the implant's `parent_process_name`. A file
+  evidence whose name or path contains the implant name counts as a process-name hit. When an alert carries only
+  child-tool process evidence, the collector reads its ancestry with one advanced hunting query on `DeviceProcessEvents`
+  (same device and process id, a 4-minute window around the process creation, at most 50 queries per fetch). A failed
+  drill-down postpones the expectations to the next cycle, never a "Not Detected" verdict. Hostname and IP addresses
+  alone never match.
+- An alert with device evidence only (a custom detection rule maps device, user or mailbox entities, never a process)
+  is drilled down by device and time: one advanced hunting query on `DeviceProcessEvents` for its `mdeDeviceId`, in its
+  `firstActivityDateTime` .. `lastActivityDateTime` window widened by 2 minutes on each side (at most the 6 hours before
+  the last activity). The query reduces the file, parent and grandparent columns to one row per OpenAEV implant name,
+  ordered by that implant's latest activity, and keeps at most 500 names (a cap reached is logged with the alert id).
+  The implant name of the expected inject must be in those rows: the host and the time alone never match. Identical
+  queries run once per fetch and share the 50-query cap.
 - The required Microsoft permissions and endpoints reflect the current implementation. Microsoft may change its API over
   time, so always confirm against the official documentation before deploying.
