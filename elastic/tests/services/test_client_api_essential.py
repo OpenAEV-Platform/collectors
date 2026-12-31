@@ -299,8 +299,8 @@ class TestElasticClientAPIEssential:
     def test_query_template_choice_is_logged(self, template, expected):
         """The log says whether the built-in default or a custom query runs.
 
-        A configured template equal to the built-in query (whitespace aside),
-        e.g. copied from the docs, must not be reported as custom.
+        The catalog prefills the built-in query, so a configured template equal
+        to it (whitespace aside) must not be reported as custom.
         """
         from src.services.client_api import DEFAULT_QUERY_TEMPLATE
 
@@ -318,6 +318,29 @@ class TestElasticClientAPIEssential:
         # Assert
         messages = [str(c.args[0]) for c in client.logger.info.call_args_list]
         assert any(expected in m for m in messages)  # noqa: S101
+
+    def test_former_built_in_query_template_runs_the_built_in_query(self):
+        """A former built-in query stored on an instance runs the current one.
+
+        Instances created from the catalog keep the query it prefilled; once the
+        built-in query changes, that copy must not run, even with a placeholder
+        this version rejects.
+        """
+        from src.services.client_api import DEFAULT_QUERY_TEMPLATE
+
+        # Arrange
+        former = "host.ip:({source_ips}) OR process.name:({process_conditions})"
+        config = create_test_config()
+        config.elastic.query_template = "  " + former.replace(" OR ", "\n  OR ")
+
+        # Act
+        with patch("src.services.client_api.LEGACY_DEFAULT_QUERY_TEMPLATES", (former,)):
+            client = ElasticClientAPI(config=config)
+
+        # Assert
+        assert client.query_template == DEFAULT_QUERY_TEMPLATE  # noqa: S101
+        warnings = [str(c.args[0]) for c in client.logger.warning.call_args_list]
+        assert any("former built-in default" in w for w in warnings)  # noqa: S101
 
     def test_invalid_query_template_placeholder_raises(self):
         """An unknown placeholder is rejected at initialization."""

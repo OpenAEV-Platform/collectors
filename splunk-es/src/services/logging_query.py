@@ -29,6 +29,13 @@ LOGGING_QUERY_TEMPLATE = (
 LOGGING_TEMPLATE_PLACEHOLDERS = frozenset(
     {"indexes", "earliest", "latest", "terms", "source_ips", "target_ips"}
 )
+# Former built-in Logging searches. The OpenAEV catalog prefills
+# SPLUNKES_LOGGING_QUERY_TEMPLATE with LOGGING_QUERY_TEMPLATE, and every instance
+# keeps the copy it was created with. When LOGGING_QUERY_TEMPLATE changes, add its
+# previous text here: an instance that still stores it then runs the new built-in
+# search. The catalog contract check fails while the catalog prefills a text that
+# is neither the built-in search nor one of these.
+LEGACY_LOGGING_QUERY_TEMPLATES: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

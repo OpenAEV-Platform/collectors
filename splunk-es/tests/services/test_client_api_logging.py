@@ -488,3 +488,59 @@ def test_custom_logging_template_is_kept():
 
     # Assert
     assert client.logging_template == template  # noqa: S101
+
+
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        (None, "No Logging search template configured, using the built-in"),
+        (LOGGING_QUERY_TEMPLATE, "Using the built-in Logging search template"),
+        (
+            LOGGING_QUERY_TEMPLATE.replace(" | ", "\n  | "),
+            "Using the built-in Logging search template",
+        ),
+        (
+            "index IN ({indexes}) earliest={earliest} latest={latest} ({terms})",
+            "Using a custom Logging search template",
+        ),
+    ],
+    ids=["unset", "built-in", "built-in-reflowed", "custom"],
+)
+def test_logging_template_choice_is_logged(template, expected):
+    """The log says whether the built-in Logging search or a custom one runs.
+
+    The catalog prefills the built-in search, so a configured template equal to
+    it (whitespace aside) must not be reported as custom.
+    """
+    # Arrange
+    config = create_test_config()
+    config.splunk_es.logging_query_template = template
+
+    # Act
+    client = SplunkESClientAPI(config=config)
+
+    # Assert
+    messages = [str(c.args[0]) for c in client.logger.info.call_args_list]
+    assert any(expected in m for m in messages)  # noqa: S101
+
+
+def test_former_built_in_logging_template_runs_the_built_in_search():
+    """A former built-in search stored on an instance runs the current one.
+
+    Instances created from the catalog keep the search it prefilled; once the
+    built-in search changes, that copy must not run, even with a placeholder
+    this version rejects.
+    """
+    # Arrange
+    former = "search index IN ({indexes}) ({hostnames}) | table _time, index, _raw"
+    config = create_test_config()
+    config.splunk_es.logging_query_template = "  " + former.replace(" | ", "\n | ")
+
+    # Act
+    with patch("src.services.client_api.LEGACY_LOGGING_QUERY_TEMPLATES", (former,)):
+        client = SplunkESClientAPI(config=config)
+
+    # Assert
+    assert client.logging_template == LOGGING_QUERY_TEMPLATE  # noqa: S101
+    warnings = [str(c.args[0]) for c in client.logger.warning.call_args_list]
+    assert any("former built-in search" in w for w in warnings)  # noqa: S101

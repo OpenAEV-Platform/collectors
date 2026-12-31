@@ -130,6 +130,11 @@ The query must include `| table _time` for proper alert parsing. The default tem
 index={alerts_index} (src_ip IN ({source_ips}) OR src IN ({source_ips}) OR source_ip IN ({source_ips}) OR client_ip IN ({source_ips})) (dst_ip IN ({target_ips}) OR dest IN ({target_ips}) OR dest_ip IN ({target_ips}) OR destination_ip IN ({target_ips}) OR server_ip IN ({target_ips})) (host IN ({hostnames}) OR hostname IN ({hostnames}) OR host_name IN ({hostnames})) earliest={start_date} latest={end_date} | table _time, src_ip, src, source_ip, client_ip, dst_ip, dest, dest_ip, destination_ip, server_ip, host, hostname, signature, rule_name, event_type, severity, url_path, _raw | sort -_time
 ```
 
+In the OpenAEV catalog, the *Splunkes Query Template* field is prefilled with this query, so you can read it and adapt it
+to your field names. An instance keeps the text it was created with: when a collector update changes the built-in
+query, an instance that still has the former built-in text runs the new one (the startup log warns about it), while
+a query you edited is kept as is. Clearing the field also runs the built-in query.
+
 Signature values that are not part of the enough-filter (process names, emails, hashes, custom headers, ...) are not query placeholders: they are matched after the fetch with a raw-text regex over each fetched alert's `_raw` field. An implant parent process name additionally matches through its callback URL rebuilt from the embedded UUIDs, because network events never show the `.exe` — which is why the projection carries `url_path` (the converter rebuilds the full implant name from it).
 
 ### Logging search template
@@ -155,6 +160,11 @@ placeholder stops the collector at startup; write a literal brace as `{{` or `}}
 ```spl
 search index IN ({indexes}) earliest={earliest} latest={latest} ({terms}) | table _time, index, host, sourcetype, _cd, _raw
 ```
+
+In the OpenAEV catalog, the *Splunkes Logging Query Template* field is prefilled with this search, so you can read it and adapt it
+to your field names. An instance keeps the text it was created with: when a collector update changes the built-in
+search, an instance that still has the former built-in text runs the new one (the startup log warns about it), while
+a search you edited is kept as is. Clearing the field also runs the built-in search.
 
 For example, to search only the Windows event logs:
 

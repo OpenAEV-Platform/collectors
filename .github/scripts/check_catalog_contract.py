@@ -18,7 +18,15 @@ For each collector directory given on the command line, the matching catalog con
 2. every ``{placeholder}`` of a string default belongs to the collector's
    ``ALLOWED_PLACEHOLDERS`` (when the collector defines one), unless the default is one
    of the former defaults the collector still accepts (``LEGACY_DEFAULT_QUERY_TEMPLATES``,
-   compared whitespace aside), since instances keep the default they were created with.
+   compared whitespace aside), since instances keep the default they were created with;
+3. every setting of the collector's ``CATALOG_TEMPLATE_DEFAULTS`` (setting name ->
+   ``(built-in template, former built-in templates)``) is in the contract and the
+   catalog prefills it with the built-in template, so that users see the query the
+   collector runs and can adapt it to their field names. A former built-in template is
+   accepted with a note (the collector runs its built-in one instead); any other text is
+   an error. Since instances keep the text they were created with, this is what makes a
+   prefilled query safe: changing a built-in template without listing the previous text
+   as a former one fails here, while the catalog still prefills it.
 
 Everything is read statically: no collector code or dependency is imported.
 
@@ -89,6 +97,9 @@ class CollectorSources:
     nested_names: set[str]
     allowed_placeholders: set[str] | None
     legacy_defaults: set[str] = field(default_factory=set)
+    # CATALOG_TEMPLATE_DEFAULTS: setting -> (built-in, former built-ins), normalized.
+    template_defaults: dict[str, tuple[str, set[str]]] = field(default_factory=dict)
+    template_errors: list[str] = field(default_factory=list)
 
     def reads(self, setting: str) -> bool:
         key = setting.upper()
@@ -251,12 +262,66 @@ def _legacy_defaults(tree: ast.Module) -> set[str]:
     return set()
 
 
+def _module_values(tree: ast.Module, values: dict[str, ast.expr]) -> None:
+    """Record the module-level ``NAME = <expr>`` assignments of a source file."""
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                values[target.id] = value
+
+
+def _resolve(node: ast.expr, values: dict[str, ast.expr], depth: int = 0) -> object:
+    """Evaluate a string, a tuple/list of them, or a name bound to one, statically."""
+    if depth > 10:
+        raise ValueError("too many indirections")
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name) and node.id in values:
+        return _resolve(values[node.id], values, depth + 1)
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return tuple(_resolve(item, values, depth + 1) for item in node.elts)
+    raise ValueError(f"cannot read {ast.dump(node)[:80]} statically")
+
+
+def _template_defaults(
+    values: dict[str, ast.expr],
+) -> tuple[dict[str, tuple[str, set[str]]], list[str]]:
+    """Read ``CATALOG_TEMPLATE_DEFAULTS``: setting -> (built-in, former built-ins)."""
+    mapping = values.get("CATALOG_TEMPLATE_DEFAULTS")
+    if mapping is None:
+        return {}, []
+    if not isinstance(mapping, ast.Dict):
+        return {}, ["CATALOG_TEMPLATE_DEFAULTS must be a dict literal"]
+    defaults: dict[str, tuple[str, set[str]]] = {}
+    errors: list[str] = []
+    for key, value in zip(mapping.keys, mapping.values):
+        try:
+            setting = _resolve(key, values)
+            built_in, former = _resolve(value, values)
+            if not isinstance(setting, str) or not isinstance(built_in, str):
+                raise ValueError("expected 'SETTING': (built-in, (former, ...))")
+            defaults[setting.upper()] = (
+                _normalize(built_in),
+                {_normalize(text) for text in former},
+            )
+        except (ValueError, TypeError) as err:
+            errors.append(f"CATALOG_TEMPLATE_DEFAULTS entry unreadable: {err}")
+    return defaults, errors
+
+
 def analyse_collector(collector: Path) -> CollectorSources:
     """Statically read the settings and placeholders a collector understands."""
     strings: set[str] = set()
     classes: dict[str, _Class] = {}
     allowed: set[str] | None = None
     legacy: set[str] = set()
+    values: dict[str, ast.expr] = {}
     for path in _python_files(collector):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         strings |= {
@@ -269,11 +334,15 @@ def analyse_collector(collector: Path) -> CollectorSources:
         if found is not None:
             allowed = (allowed or set()) | found
         legacy |= _legacy_defaults(tree)
+        _module_values(tree, values)
+    template_defaults, template_errors = _template_defaults(values)
     return CollectorSources(
         strings=strings,
         nested_names=_nested_names(classes),
         allowed_placeholders=allowed,
         legacy_defaults=legacy,
+        template_defaults=template_defaults,
+        template_errors=template_errors,
     )
 
 
@@ -311,8 +380,13 @@ def check_collector(
 
     sources = analyse_collector(collector)
     properties = contract.get("config_schema", {}).get("properties", {})
-    errors: list[str] = []
+    errors: list[str] = [f"{collector.name}: {e}" for e in sources.template_errors]
     notes: list[str] = []
+    template_errors, template_notes = _check_template_defaults(
+        collector.name, slug, properties, sources
+    )
+    errors += template_errors
+    notes += template_notes
     for key, prop in properties.items():
         if key.upper() not in BASE_SETTINGS and not sources.reads(key):
             errors.append(
@@ -320,6 +394,8 @@ def check_collector(
                 "collector (renamed or removed?): update the collector, or the "
                 f"'{slug}' entry of openaev {CATALOG_FILE}"
             )
+        if key.upper() in sources.template_defaults:
+            continue  # rule 3 compares the whole text, placeholders included
         default = prop.get("default")
         used = placeholders(default) if isinstance(default, str) else set()
         if not used:
@@ -346,6 +422,48 @@ def check_collector(
             )
     if not errors:
         notes.append(f"{collector.name}: OK ({len(properties)} catalog settings)")
+    return errors, notes
+
+
+def _check_template_defaults(
+    name: str, slug: str, properties: dict, sources: CollectorSources
+) -> tuple[list[str], list[str]]:
+    """Rule 3: the catalog prefills each query template with the built-in one."""
+    errors: list[str] = []
+    notes: list[str] = []
+    by_key = {key.upper(): prop for key, prop in properties.items()}
+    for setting, (built_in, former) in sorted(sources.template_defaults.items()):
+        prop = by_key.get(setting)
+        if prop is None:
+            errors.append(
+                f"{name}: '{setting}' is missing from the '{slug}' entry of openaev "
+                f"{CATALOG_FILE}: add it, prefilled with the built-in template"
+            )
+            continue
+        default = prop.get("default")
+        if not isinstance(default, str) or not default.strip():
+            errors.append(
+                f"{name}: the catalog does not prefill '{setting}', so users cannot "
+                "see the query the collector runs: set its default in the "
+                f"'{slug}' entry of openaev {CATALOG_FILE} to {json.dumps(built_in)}"
+            )
+        elif _normalize(default) == built_in:
+            continue
+        elif _normalize(default) in former:
+            notes.append(
+                f"{name}: the catalog prefills '{setting}' with a former built-in "
+                "template, which the collector replaces with its current one: update "
+                f"the '{slug}' entry of openaev {CATALOG_FILE}"
+            )
+        else:
+            errors.append(
+                f"{name}: the catalog prefills '{setting}' with a text that is neither "
+                "the collector's built-in template nor a former one. Instances keep "
+                "the text they were created with: if you changed the built-in "
+                "template, add its previous text to the former templates of "
+                "CATALOG_TEMPLATE_DEFAULTS; then set the catalog default to "
+                f"{json.dumps(built_in)}"
+            )
     return errors, notes
 
 
