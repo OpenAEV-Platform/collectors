@@ -94,6 +94,9 @@ def cases() -> list[Case]:
     )
     late_shell = Process("net.exe", 2009, at("12:14:18"), b)
 
+    wmi = Process("WmiPrvSE.exe", 850, at("06:00:05"), SERVICES)
+    by_wmi = Process("cmd.exe", 6000, at("12:14:18.700"), wmi)
+
     def orphan(clock: str) -> dict:
         return evidence_row("custom", at(clock), "DeviceEvents")
 
@@ -251,7 +254,36 @@ def cases() -> list[Case]:
             ),
             not_detected={A, B},
         ),
+        Case(
+            "#756: hunting also returns the row of an alert that was not fetched",
+            FakeDefender(
+                [alert("custom", device_only, b_child.time)],
+                chain,
+                [created_row("custom", b_child), created_row("other", a_child)],
+            ),
+            detected={B},
+            not_detected={A},
+        ),
+        Case(
+            "#756: a process started through WMI while two implants were running",
+            FakeDefender(
+                [alert("custom", device_only, by_wmi.time)],
+                [*chain, recent.parent, recent, late_shell, by_wmi],
+                [created_row("custom", by_wmi)],
+            ),
+            not_detected={A, B, C},
+        ),
         # -- must be credited
+        Case(
+            "a process started through WMI, just after the only implant running",
+            FakeDefender(
+                [alert("custom", device_only, by_wmi.time)],
+                [*chain, late_shell, by_wmi],
+                [created_row("custom", by_wmi)],
+            ),
+            detected={B},
+            not_detected={A},
+        ),
         Case(
             "an event without a process, just after the only implant running",
             FakeDefender(
@@ -390,6 +422,19 @@ def cases() -> list[Case]:
             ),
             detected={B},
             not_detected={A},
+            prevented={B},
+            not_prevented={A},
+        ),
+        Case(
+            "#754: the blocked row has a process id and no name",
+            FakeDefender(
+                [antivirus([device_evidence(), a.evidence(), b.evidence()])],
+                chain,
+                blocked_rows=[
+                    {**blocked_row(b), "FileName": "", "ProcessCommandLine": ""}
+                ],
+            ),
+            detected={A, B},
             prevented={B},
             not_prevented={A},
         ),

@@ -198,7 +198,8 @@ credited, until the platform expires it.
 
 An implant is credited when its process tree produced an evidence of the alert, never because it was running on the same
 device while the alert was active. The decision is taken for each evidence, not for the alert: one alert can credit several
-injects, and an evidence added to an old or resolved alert is judged on its own time and process.
+injects, and an evidence added to an old or resolved alert is judged on its own time and process. Only the last line of
+the table is decided on time, within strict limits.
 
 | Evidence of the alert | How the implant is found |
 |-----------------------|--------------------------|
@@ -206,7 +207,7 @@ injects, and an evidence added to an old or resolved alert is judged on its own 
 | Any other process | Its ancestors, in the alert first, then through advanced hunting. A process is identified by its device, its id and its creation time. Each process chain of the alert is read on its own. |
 | The device only (custom detection rules) | The event recorded at the exact time of each device row of the alert, then the ancestors of the process that caused it. |
 | A service registered by `services.exe` | The command that created or configured a service of that name in the 30 seconds before. |
-| An event recorded without any process | The implant that ran in the 10 seconds before, when no other implant ran on the device in the last 2 minutes. |
+| An event recorded without any process, or caused through WMI (`wmiprvse.exe`) | No process leads to the implant. The one that ran in the 5 seconds before is credited, only when no other implant ran on the device in the last 2 minutes. |
 
 When several implants are possible and none is tied to the evidence, nobody is credited and the expectations stay pending.
 

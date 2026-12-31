@@ -269,9 +269,9 @@ class Alert(BaseModel):
         process: processEvidence,
         by_key: dict[ProcessKey, list[processEvidence]],
     ) -> set[str]:
-        """Names of the ancestors of one process, read in the alert or in hunting."""
+        """Names of one process and its ancestors, in the alert or in hunting."""
         process = self._own_copy(process)
-        names = self._ancestor_names(process, by_key)
+        names = self._image_names(process) | self._ancestor_names(process, by_key)
         root = self._root(process, by_key).ref
         if root is not None:
             names |= self.implants_by_process.get(root, set())

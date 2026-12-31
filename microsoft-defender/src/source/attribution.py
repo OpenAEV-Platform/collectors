@@ -57,15 +57,17 @@ MAX_PARENT_AGE = timedelta(hours=24)
 SERVICE_CREATION_PATTERN = re.compile(r"create|config|new-service|set-service", re.I)
 # Two commands this close to each other are both candidates for one service.
 SERVICE_TIE = timedelta(seconds=1)
-# Latest activity of the implant credited for an event without a process.
-NEIGHBOUR_MAX_AGE = timedelta(seconds=10)
+# Latest activity of the implant credited for an event no process links to it.
+NEIGHBOUR_MAX_AGE = timedelta(seconds=5)
+# WMI runs a command on behalf of its caller: the chain stops at this process.
+WMI_HOST = "wmiprvse.exe"
 
 _DATETIME = TypeAdapter(datetime)
 
 REASON_PROCESS_TREE = "the implant started the process of an alert evidence"
 REASON_EVENT = "the implant's process tree produced the event behind the alert"
 REASON_SERVICE = "the implant's command created the service named by the alert"
-REASON_NEIGHBOUR = "the event has no process and only this implant was running"
+REASON_NEIGHBOUR = "no process links to the event and only this implant was running"
 
 
 def _time(value: Any) -> datetime | None:
@@ -236,7 +238,8 @@ class AlertAttributor:
                 }
             )
         command_line = row.get("ProcessCommandLine") or None
-        if file_name is None and command_line is None:
+        # Defender can leave both names empty: the process id then leads to them
+        if file_name is None and command_line is None and not row.get("ProcessId"):
             return None
         return processEvidence.model_validate(
             {
@@ -458,20 +461,23 @@ class AlertAttributor:
         return [row for gap, row in candidates if gap - closest <= SERVICE_TIE], True
 
     def _explain_by_neighbour(self, events: list[tuple[Alert, Row]]) -> None:
-        """Attribute an event recorded without a process to a lone implant.
+        """Attribute an event no process links to its cause to a lone implant.
 
-        Some events (a local account changed) name no process at all. The time
-        and the device are then the only link: it holds when one single implant
-        ran just before the event, and credits nobody when several did.
+        Some events (a local account changed) name no process at all, and WMI
+        starts a process on behalf of its caller. The time and the device are
+        then the only link: it holds when one single implant ran just before the
+        event, and credits nobody when several did.
         """
         orphans: dict[EventRef, list[Alert]] = defaultdict(list)
         for alert, row in events:
             time = _time(row.get("Timestamp"))
+            no_process = not any(row.get(name) for name in ("FileName", *_ACTORS))
+            through_wmi = WMI_HOST in {str(row.get(name)).lower() for name in _ACTORS}
             if (
                 row.get("EventTable")
                 and time
                 and DEVICE_ID_PATTERN.match(str(row.get("DeviceId")))
-                and not any(row.get(name) for name in ("FileName", *_ACTORS))
+                and (no_process or through_wmi)
             ):
                 orphans[EventRef(row["DeviceId"], time)].append(alert)
 
