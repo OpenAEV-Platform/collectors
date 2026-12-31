@@ -37,7 +37,7 @@ logs). This collector connects to the SentinelOne Management Console, registers 
 `SecurityPlatform` of type `EDR`, and periodically reconciles those expectations with the threats produced by
 SentinelOne, marking each expectation as detected/not detected and prevented/not prevented and attaching a trace that
 links back to the originating SentinelOne threat. When Logging is enabled, it also marks LOGGING expectations as
-`Logged`, with a trace that links to the matching events in the SentinelOne Event Search.
+`Logged`, with one trace per matching event that links to that event in the SentinelOne Event Search.
 
 ## Requirements
 
@@ -85,13 +85,14 @@ deployment) or through a `config.yml` file (for a manual deployment). Copy the p
 | Enable Unified Alerts | `sentinelone.enable_alerts` | `SENTINELONE_ENABLE_ALERTS` | `true` | No | Also correlate Unified Alerts (behavioral / STAR / AI detections that never become Threats). SaaS only, ignored on self-hosted. If the token is refused (HTTP 401/403) the correlation is disabled for the run with a single warning; Threats keep working. |
 | Retry Window | `sentinelone.retry_window` | `SENTINELONE_RETRY_WINDOW` | `PT10M` | No | How long an expectation hit by a transient API failure (timeout, 408/429, 5xx) is held pending and re-fetched before its verdict is emitted (ISO 8601 duration). |
 | Deep Visibility Lookback | `sentinelone.deep_visibility_lookback` | `SENTINELONE_DEEP_VISIBILITY_LOOKBACK` | `P1D` | No | Lookback of the Deep Visibility / SDL file-event query, ending now (ISO 8601 duration). Keep it within the account's Deep Visibility retention. |
-| Enable Deep Visibility Search | `sentinelone.enable_deep_visibility_search` | `SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH` | `false` | No | Allow the collector to search raw events (Event Search on SaaS, Deep Visibility on self-hosted). Used to validate static-engine detections, and required by Logging. Needs the Deep Visibility permission and licence. |
-| Logging Enabled | `sentinelone.logging_enabled` | `SENTINELONE_LOGGING_ENABLED` | `false` | No | Validate LOGGING expectations by searching the raw events. Requires `SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH=true`. |
+| Enable Deep Visibility Search | `sentinelone.enable_deep_visibility_search` | `SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH` | `true` | No | Allow the collector to search raw events (Event Search on SaaS, Deep Visibility on self-hosted). Used to validate static-engine detections, and required by Logging. Needs the Deep Visibility permission and licence. |
+| Logging Enabled | `sentinelone.logging_enabled` | `SENTINELONE_LOGGING_ENABLED` | `true` | No | Validate LOGGING expectations by searching the raw events. Requires `SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH=true`. |
 | Logging Max Interval | `sentinelone.logging_max_interval` | `SENTINELONE_LOGGING_MAX_INTERVAL` | `PT15M` | No | Longest wait between two searches of the same LOGGING expectation, as an ISO 8601 duration of at most `PT1H`. |
+| Logging Max Traces | `sentinelone.logging_max_traces` | `SENTINELONE_LOGGING_MAX_TRACES` | `50` | No | Most traces sent for one LOGGING expectation, from `1` to `1000`. The strongest matching events are kept (marker, then source IP, then target IP). |
 
-With `SENTINELONE_LOGGING_ENABLED=true`, Deep Visibility search turned off or an invalid
-`SENTINELONE_LOGGING_MAX_INTERVAL` stops the collector at startup, so the mistake is seen at once. With Logging off, an
-invalid `SENTINELONE_LOGGING_MAX_INTERVAL` is ignored with a warning. A blank value means the default.
+With Logging on, an invalid
+`SENTINELONE_LOGGING_MAX_INTERVAL` or `SENTINELONE_LOGGING_MAX_TRACES` stops the collector at startup, so the mistake
+is seen at once. With Logging off, an invalid Logging setting is ignored with a warning. A blank value means the default.
 
 ## Deployment
 
@@ -212,8 +213,8 @@ On each run, the collector:
 
 A LOGGING expectation asks one question: did the action of the inject reach the logs? The collector answers it from the
 raw events that the SentinelOne agent records (process creations, file changes, DNS requests, network connections...),
-not from threats or alerts. So an inject that raised no alert can still be `Logged`. Logging is off by default: set
-`SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH=true` and `SENTINELONE_LOGGING_ENABLED=true` to turn it on. The collector
+not from threats or alerts. So an inject that raised no alert can still be `Logged`. Logging is on by default: set
+`SENTINELONE_LOGGING_ENABLED=false` to turn it off. It is also off when Deep Visibility search is off. The collector
 then declares LOGGING to OpenAEV next to DETECTION and PREVENTION.
 
 ```mermaid
@@ -221,7 +222,7 @@ flowchart LR
     E[Pending LOGGING expectations] -->|marker, IPs, start and end dates| Q[Build the event search]
     Q -->|SDL on SaaS, Deep Visibility on self-hosted| S[(SentinelOne raw events)]
     S -->|events of the inject window| M{Marker or IP found?}
-    M -->|yes| L[Logged + trace]
+    M -->|yes| L[Logged + one trace per event]
     M -->|no| B[Search again later, wait doubles]
 ```
 
@@ -236,10 +237,13 @@ On each run, after the Detection pass, the collector:
    - the window from `start_date` to `end_date`, rounded outwards to the second.
 4. Runs the search with the raw-event search that the console supports: Singularity Data Lake (S1QL 2.0) on SaaS
    consoles, Deep Visibility (S1QL 1.0) on self-hosted consoles. Only SentinelOne agent events are searched.
-5. Marks the expectation `Logged` when one event of the window contains the marker or one of the IPs, and adds a trace
-   with the event type and machine, the event time, the match type (`marker`, `source_ip` or `target_ip`) and a link to
-   the search in the Event Search page. When several events match, the marker wins over a source IP, a source IP over a
-   target IP, then the earliest event wins.
+5. Marks the expectation `Logged` when one event of the exact inject window contains the marker or one of the IPs (the
+   search is rounded to the second, but its extra part is outside the inject, so it is never evidence), and adds one
+   trace per matching event: what happened on which machine (the process created, the file or indicator and the
+   process that acted, or the source and destination IPs), the event time, the match type (`marker`, `source_ip` or
+   `target_ip`) and a link that opens this event in the Event Search page. The strongest events come first (marker,
+   then source IP, then target IP, then the earliest), and at most `SENTINELONE_LOGGING_MAX_TRACES` traces are sent; when more
+   events match, the collector logs how many were left out.
 6. Otherwise searches it again later: the first wait is `COLLECTOR_PERIOD`, then the wait doubles after each search
    without a match, up to `SENTINELONE_LOGGING_MAX_INTERVAL`.
 
@@ -261,6 +265,10 @@ Good to know:
 - **A marker match is stronger than an IP match.** The marker identifies the inject itself. An IP only shows that the
   host logged something during the window: a machine's own IP is in all of its network traffic, including unrelated
   background activity. The trace match type tells them apart.
+- **Each trace links to its own event.** The link is the Logging search plus `event.id = '<id>'`, on the inject
+  window: the console shows only that event, and the filter still shows the search that found it. The trace name says
+  what happened, for example `IP Connect on meereen: 10.66.30.12 → 5.135.76.6`. An event without an ID links to the
+  Logging search alone, and the collector logs an error: SentinelOne gives every event an ID, so this is not expected.
 - **The trace link opens the console's current account or site.** Select the account or site that holds the endpoint
   in the console first, otherwise the search shows no event.
 - **Detection is never blocked.** The Logging pass runs after the Detection pass and starts no new search after one
@@ -272,7 +280,7 @@ At startup and while running, Logging reacts to errors as follows:
 
 | Situation                                                                       | What happens                                                                   |
 |---------------------------------------------------------------------------------|--------------------------------------------------------------------------------|
-| Logging enabled with Deep Visibility search off, or with an invalid max interval | The collector does not start (configuration error).                           |
+| Logging enabled with an invalid max interval or max traces                      | The collector does not start (configuration error).                     |
 | SentinelOne answers 401 or 403 to a Logging search                              | Logging stops until the collector restarts and LOGGING is withdrawn.           |
 | SentinelOne answers 429 (rate limit)                                            | The Logging pass stops until the next run.                                     |
 | SentinelOne error, timeout, or events that cannot be read                       | A warning is logged and the expectation is searched again later.               |

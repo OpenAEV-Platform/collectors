@@ -85,6 +85,8 @@ def test_sdl_rows_become_events():
             "src.process.parent.name": "services.exe",
             "src.ip.address": "10.66.30.12",
             "dst.ip.address": "10.66.40.50",
+            "tgt.file.name": "report.txt",
+            "indicator.name": "MaliciousAttackSequence",
         }
     ]
     fetcher = _fetcher(FetcherSDL, rows)
@@ -105,6 +107,8 @@ def test_sdl_rows_become_events():
                 src_parent_process_name="services.exe",
                 src_ip="10.66.30.12",
                 dst_ip="10.66.40.50",
+                tgt_file_name="report.txt",
+                indicator_name="MaliciousAttackSequence",
             )
         ]
     )

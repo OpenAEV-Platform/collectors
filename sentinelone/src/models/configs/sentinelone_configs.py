@@ -18,6 +18,7 @@ from src.models.configs import ConfigBaseSettings
 LOG_PREFIX = "[SentinelOneConfig]"
 
 MAX_LOGGING_INTERVAL = timedelta(hours=1)
+MAX_LOGGING_TRACES = 1000
 
 
 class _ConfigLoaderSentinelOne(ConfigBaseSettings):
@@ -53,7 +54,7 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
     )
     enable_deep_visibility_search: bool = Field(
         alias="SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH",
-        default=False,
+        default=True,
         description=(
             "Allow the collector to search raw events (Deep Visibility on "
             "self-hosted, Event Search on SaaS). Used to validate static-engine "
@@ -91,7 +92,7 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
     )
     logging_enabled: bool = Field(
         alias="SENTINELONE_LOGGING_ENABLED",
-        default=False,
+        default=True,
         description="Search raw events to answer LOGGING expectations. "
         "Requires SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH.",
     )
@@ -102,6 +103,16 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
         "expectation (ISO 8601, at most PT1H). Searches start every collector "
         "period and their interval doubles while nothing is found; a value "
         "below the collector period means the period.",
+    )
+    logging_max_traces: int = Field(
+        alias="SENTINELONE_LOGGING_MAX_TRACES",
+        default=50,
+        gt=0,
+        le=MAX_LOGGING_TRACES,
+        description="Most traces sent for one LOGGING expectation (1 to "
+        f"{MAX_LOGGING_TRACES}). Every matching event becomes a trace, the "
+        "strongest first (marker, then source IP, then target IP); the "
+        "events beyond this number are not sent.",
     )
 
     @field_validator("logging_enabled", mode="before")
@@ -130,27 +141,18 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
 
     @model_validator(mode="after")
     def _require_deep_visibility_search(self) -> "_ConfigLoaderSentinelOne":
-        """Require raw-event search when Logging is enabled.
-
-        Logging searches raw events, and the Deep Visibility search setting is
-        what allows the collector to do that. Stopping at startup shows the
-        mistake at once, instead of a collector that never answers LOGGING.
-
-        Raises:
-            ValueError: If Logging is enabled while raw-event search is not.
-
-        """
+        """Turn Logging off when raw-event search is off: Logging needs it."""
         if self.logging_enabled and not self.enable_deep_visibility_search:
-            raise ValueError(
-                "SENTINELONE_LOGGING_ENABLED is true but "
-                "SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH is not: Logging "
-                "searches raw events, so set both to true (the token needs the "
-                "Deep Visibility permission)"
+            logging.getLogger(__name__).info(
+                f"{LOG_PREFIX} Logging is off: it needs "
+                "SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH=true"
             )
+            # The model is frozen: a plain assignment is refused.
+            object.__setattr__(self, "logging_enabled", False)
         return self
 
     # Defined last on purpose: it wraps the other validators of this field.
-    @field_validator("logging_max_interval", mode="wrap")
+    @field_validator("logging_max_interval", "logging_max_traces", mode="wrap")
     @classmethod
     def _ignore_invalid_logging_setting_when_disabled(
         cls, value: object, handler: ValidatorFunctionWrapHandler, info: ValidationInfo

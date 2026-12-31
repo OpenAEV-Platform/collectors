@@ -94,19 +94,20 @@ Docker deployment) or through a `config.yml` file (for a manual deployment). Cop
 | Max Retry              | `splunk_es.max_retry`              | `SPLUNK_ES_MAX_RETRY`              | 5              | No                      | Maximum number of retry attempts after the initial search returns no results.                                                                                                                                                         |
 | Retry Window           | `splunk_es.retry_window`           | `SPLUNK_ES_RETRY_WINDOW`           | PT20M          | No                      | How long after the recorded end date an unmatched DETECTION expectation is searched again on every run before it is marked `Not Detected` (ISO 8601 duration). Without an end date, the start date is used with 1.5 times the window. |
 | Query Template         | `splunk_es.query_template`         | `SPLUNK_ES_QUERY_TEMPLATE`         | *(built-in)*   | No                      | Custom SPL query template with placeholders (leave empty to use the default below).                                                                                                                                                   |
-| Logging Enabled        | `splunk_es.logging_enabled`        | `SPLUNK_ES_LOGGING_ENABLED`        | false          | No                      | Validate LOGGING expectations by searching the raw-event indexes. Requires `SPLUNK_ES_LOGGING_INDEXES`.                                                                                                                                |
+| Logging Enabled        | `splunk_es.logging_enabled`        | `SPLUNK_ES_LOGGING_ENABLED`        | true           | No                      | Validate LOGGING expectations by searching the raw-event indexes. Requires `SPLUNK_ES_LOGGING_INDEXES`.                                                                                                                                |
 | Logging Indexes        | `splunk_es.logging_indexes`        | `SPLUNK_ES_LOGGING_INDEXES`        | /              | When Logging is enabled | Comma-separated raw-event indexes or patterns (e.g. `sysmon,wineventlog,net*`), written as is in `index IN (...)`. No default on purpose.                                                                                             |
 | Logging Query Template | `splunk_es.logging_query_template` | `SPLUNK_ES_LOGGING_QUERY_TEMPLATE` | *(built-in)*   | No                      | Custom SPL template of the Logging search (leave empty to use the built-in search, see [Logging search template](#logging-search-template)).                                                                                          |
 | Logging Max Interval   | `splunk_es.logging_max_interval`   | `SPLUNK_ES_LOGGING_MAX_INTERVAL`   | PT15M          | No                      | Longest wait between two searches of the same LOGGING expectation, as an ISO 8601 duration of at most `PT1H`.                                                                                                                         |
+| Logging Max Traces     | `splunk_es.logging_max_traces`     | `SPLUNK_ES_LOGGING_MAX_TRACES`     | 50             | No                      | Most traces sent for one LOGGING expectation (1 to 1000). Every matching event becomes a trace, the strongest first; the events beyond this number are not sent. |
 
 Authentication is required: set `SPLUNK_ES_TOKEN` (preferred), or both `SPLUNK_ES_USERNAME` and `SPLUNK_ES_PASSWORD`.
 The collector fails to start when neither is complete. A blank value counts as unset, so the method you do not use can
 be left empty. When both are set, the token is used and the username and password are ignored; the startup log
 (`COLLECTOR_LOG_LEVEL=info`) says which method is in effect.
 
-With `SPLUNK_ES_LOGGING_ENABLED=true`, a missing index list or an invalid `SPLUNK_ES_LOGGING_MAX_INTERVAL` stops the
-collector at startup, so the mistake is seen at once. With Logging off, an invalid `SPLUNK_ES_LOGGING_MAX_INTERVAL` is
-ignored with a warning. `SPLUNK_ES_LOGGING_QUERY_TEMPLATE` is checked at startup even with Logging off: an unknown
+With Logging on, an invalid `SPLUNK_ES_LOGGING_MAX_INTERVAL` or
+`SPLUNK_ES_LOGGING_MAX_TRACES` stops the collector at startup, so the mistake is seen at once. With Logging off, an invalid value is ignored with a
+warning. `SPLUNK_ES_LOGGING_QUERY_TEMPLATE` is checked at startup even with Logging off: an unknown
 placeholder stops the collector, Detection included. Leave it empty when Logging is off.
 
 ### Query template
@@ -146,17 +147,19 @@ types. Leave it empty to use the built-in search. The template supports the foll
 | `{target_ips}` | Target IP values quoted for the Splunk `IN` operator (`""` if none, so it matches nothing).    |
 
 The search must return the `_time`, `index` and `_raw` fields (for example with `| table _time, index, _raw`): rows
-without them are skipped. A template that does not start with `search` or `|` gets `search ` added in front. An unknown
+without them are skipped. Also return `_cd` (the Splunk event address), so that each trace links to its own event;
+without it, every trace links to the whole search and the collector logs a warning. A template that does not start with `search` or `|` gets
+`search ` added in front. An unknown
 placeholder stops the collector at startup; write a literal brace as `{{` or `}}`. The built-in template is:
 
 ```spl
-search index IN ({indexes}) earliest={earliest} latest={latest} ({terms}) | table _time, index, host, sourcetype, _raw
+search index IN ({indexes}) earliest={earliest} latest={latest} ({terms}) | table _time, index, host, sourcetype, _cd, _raw
 ```
 
 For example, to search only the Windows event logs:
 
 ```spl
-search index IN ({indexes}) sourcetype=XmlWinEventLog* earliest={earliest} latest={latest} ({terms}) | table _time, index, host, sourcetype, _raw
+search index IN ({indexes}) sourcetype=XmlWinEventLog* earliest={earliest} latest={latest} ({terms}) | table _time, index, host, sourcetype, _cd, _raw
 ```
 
 ## Deployment
@@ -276,8 +279,8 @@ with neither a start date nor an end date are not searched and are left for Open
 ### Logging expectations
 
 A LOGGING expectation asks one question: did the action of the inject reach the logs? The collector answers it from the
-raw events (Sysmon, Windows event logs, firewall logs, ...), not from the notable events. Logging is off by default:
-set `SPLUNK_ES_LOGGING_ENABLED=true` and `SPLUNK_ES_LOGGING_INDEXES` to turn it on. The collector then declares LOGGING
+raw events (Sysmon, Windows event logs, firewall logs, ...), not from the notable events. Logging is on by default
+once `SPLUNK_ES_LOGGING_INDEXES` is set; `SPLUNK_ES_LOGGING_ENABLED=false` turns it off. The collector then declares LOGGING
 to OpenAEV next to DETECTION and PREVENTION.
 
 ```mermaid
@@ -304,9 +307,11 @@ On each run, before the Detection pass, the collector:
    The host name is not used: in Splunk, `host` is often the log forwarder, not the machine that ran the inject.
 4. Runs the search on `SPLUNK_ES_LOGGING_INDEXES`, with the built-in search or `SPLUNK_ES_LOGGING_QUERY_TEMPLATE`. Every
    event of the window is read, and Splunk has up to 120 seconds to answer.
-5. Marks the expectation `Logged` when one event of the window contains the marker or one of the IPs, and adds a trace
-   with the event time, the match type (`marker`, `source_ip` or `target_ip`) and a link to the search in Splunk. When
-   several events match, the marker wins over a source IP, a source IP over a target IP, then the earliest event wins.
+5. Marks the expectation `Logged` when one event of the window contains the marker or one of the IPs. Every matching
+   event becomes a trace, up to `SPLUNK_ES_LOGGING_MAX_TRACES`, the strongest first: the marker before a source IP, a
+   source IP before a target IP, then the earliest event. Each trace has the event time, the match type (`marker`,
+   `source_ip` or `target_ip`), a name such as `XmlWinEventLog on WIN-LAB01 (index=sysmon)` (source type, host and
+   index), and a link to the search in Splunk narrowed to that event (`| search index="sysmon" _cd="12:3456"`).
 6. Otherwise searches it again later: the first wait is `COLLECTOR_PERIOD`, then the wait doubles after each search
    without a match, up to `SPLUNK_ES_LOGGING_MAX_INTERVAL`.
 
@@ -316,7 +321,7 @@ Example: an inject that ran from `2026-11-04T10:00:00Z` to `2026-11-04T10:00:42.
 ```spl
 search index IN (sysmon,wineventlog) earliest=1793786400 latest=1793786444
     ("oaev-implant-<inject>-agent-<agent>" OR "injects/<inject>/<agent>/executable-payload" OR "192.168.2.4")
-| table _time, index, host, sourcetype, _raw
+| table _time, index, host, sourcetype, _cd, _raw
 ```
 
 Good to know:
@@ -339,7 +344,7 @@ At startup and while running, Logging reacts to errors as follows:
 
 | Situation                                                                       | What happens                                                                   |
 |---------------------------------------------------------------------------------|--------------------------------------------------------------------------------|
-| Logging enabled without index, or with an invalid max interval                  | The collector does not start (configuration error).                            |
+| Logging enabled with an invalid max interval                                    | The collector does not start (configuration error).                            |
 | Logging search template with an unknown placeholder, even with Logging off      | The collector does not start (configuration error).                            |
 | None of the Logging indexes exists or is readable (checked once at startup)     | LOGGING is withdrawn from the collector; Detection goes on.                    |
 | Some Logging indexes are missing                                                | An error log lists them; Logging goes on with the others.                      |

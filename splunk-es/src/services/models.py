@@ -94,6 +94,10 @@ class LoggingEvent(BaseModel):
     index: str = Field(..., description="Splunk index the event was read from")
     host: Optional[str] = Field(None, description="Host that produced the event")
     sourcetype: Optional[str] = Field(None, description="Splunk sourcetype")
+    cd: Optional[str] = Field(
+        None,
+        description="Splunk event address (_cd)",
+    )
     raw: str = Field(..., description="Raw event text (Splunk _raw)")
 
 

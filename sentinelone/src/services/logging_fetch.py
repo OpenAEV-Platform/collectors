@@ -39,6 +39,9 @@ class LoggingEvent:
         src_parent_process_name: Parent of the process that did the action.
         src_ip: Source IP of a network event.
         dst_ip: Destination IP of a network event.
+        tgt_file_name: File that was created, changed or deleted.
+        indicator_name: Name of a behavioral indicator, e.g.
+            ``MaliciousAttackSequence``.
 
     """
 
@@ -51,6 +54,8 @@ class LoggingEvent:
     src_parent_process_name: str | None = None
     src_ip: str | None = None
     dst_ip: str | None = None
+    tgt_file_name: str | None = None
+    indicator_name: str | None = None
 
 
 @dataclass(frozen=True)

@@ -35,6 +35,7 @@ SYSMON_ROW = {
     "index": "sysmon",
     "host": "WIN-LAB01",
     "sourcetype": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "_cd": "12:3456",
     "_raw": "<Event>... ParentImage C:\\oaev-implant-x.exe ...</Event>",
 }
 
@@ -75,6 +76,7 @@ def test_rows_become_events(mock_post, mock_sleep, client):
                 index="sysmon",
                 host="WIN-LAB01",
                 sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+                cd="12:3456",
                 raw=SYSMON_ROW["_raw"],
             )
         ]

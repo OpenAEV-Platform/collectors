@@ -400,12 +400,11 @@ class TestBasicCollectorEngine(unittest.TestCase):
         expectation4 = MagicMock()
         batch = [expectation1, expectation2, expectation3, expectation4]
         m_detect_correct_date.return_value = True
-        # expectation2: window over, expectation3: inside window,
-        # expectation4: raises, window checked for the error log only
-        m_time_window_over.side_effect = [True, False, False]
+        # expectation2 and expectation3 are not matched: no result, whatever the window.
+        # expectation4 raises: the window is checked for the error log only.
+        m_time_window_over.side_effect = [False]
         result1 = MagicMock()
-        result2 = MagicMock()
-        m_expectation_result.side_effect = [result1, result2]
+        m_expectation_result.side_effect = [result1]
         m_expectation_processing_error.return_value = sentinel.exp_pro_error
 
         collector_engine = module.BasicCollectorEngine(
@@ -473,13 +472,8 @@ class TestBasicCollectorEngine(unittest.TestCase):
             expectation4, data_element
         )
 
-        m_time_window_over.assert_any_call(
-            expectation2, collector_engine.config.retry_window
-        )
-        m_time_window_over.assert_any_call(
-            expectation3, collector_engine.config.retry_window
-        )
-        m_time_window_over.assert_called_with(
+        # only the error log of expectation4 checks the window now
+        m_time_window_over.assert_called_once_with(
             expectation4, collector_engine.config.retry_window
         )
 
@@ -491,18 +485,12 @@ class TestBasicCollectorEngine(unittest.TestCase):
                 source_handler.serialize_as_tracedata.return_value.model_dump.return_value
             ],
         )
-        m_expectation_result.assert_any_call(
-            expectation_id=str(expectation2.inject_expectation_id),
-            is_valid=False,
-            expectation=expectation2,
-            matched_alerts=[
-                source_handler.serialize_as_tracedata.return_value.model_dump.return_value
-            ],
-        )
+        # a miss past the window is not written: the platform expiration closes it
+        self.assertEqual(m_expectation_result.call_count, 1)
         m_expectation_processing_error.assert_called_with("Processing error: Nope")
         # an error is never turned into a result (collectors#723)
         m_expectation_result.from_error.assert_not_called()
-        self.assertEqual(batch_results, [result1, result2])
+        self.assertEqual(batch_results, [result1])
 
     @patch.object(module, "TraceUploader")
     @patch.object(module, "ExpectationUploader")

@@ -31,7 +31,7 @@ OpenAEV (Breach and Attack Simulation) raises "expectations" each time it execut
 endpoint: a DETECTION expectation (the security product should raise an alert) and/or a PREVENTION expectation (the
 security product should block the action). This collector connects to Microsoft Defender for Endpoint through the
 Microsoft Graph API, registers a `SecurityPlatform` of type `EDR`, and periodically reconciles those expectations with
-the alerts produced by Defender, marking each expectation as detected/not detected and prevented/not prevented and
+the alerts produced by Defender, marking each matched expectation as detected and prevented/not prevented and
 attaching a trace that links back to the originating Defender alert.
 
 ## Requirements
@@ -80,7 +80,7 @@ The collector is configured either through environment variables (recommended, r
 | Filter service source | `source.filter_service_source` | `SOURCE_FILTER_SERVICE_SOURCE` | microsoftDefenderForEndpoint | No | Value used to filter Microsoft Graph security alerts down to Defender for Endpoint alerts
 | Rate limit requests per minute | `source.rate_limit_requests_per_minute` | `SOURCE_RATE_LIMIT_REQUESTS_PER_MINUTE` | 150 | No | Maximum number of Microsoft Graph API requests issued per minute (must be >= 1)
 | Max fetch retries | `source.max_fetch_retries` | `SOURCE_MAX_FETCH_RETRIES` | 5 | No | Maximum number of retries when fetching data from Microsoft Graph fails transiently
-| Retry window | `source.retry_window` | `SOURCE_RETRY_WINDOW` | PT20M | No | Time after the recorded end date before invalidating an expectation (ISO 8601 format) - if the end date is not available, the start date is used with a factor 1.5 on the retry window (until the end date is available)
+| Retry window | `source.retry_window` | `SOURCE_RETRY_WINDOW` | PT20M | No | Time after the recorded end date after which a processing error is logged as left to the platform expiration (ISO 8601 format) - if the end date is not available, the start date is used with a factor 1.5 on the retry window (until the end date is available). Unmatched expectations stay pending until the platform expires them
 
 ## Deployment
 
@@ -180,7 +180,7 @@ On each run, the collector:
    `ipv4_address` / `ipv6_address` (fuzzy, score 80). Values are compared in lowercase because the query lowercases file
    names.
 4. Updates each matched expectation:
-   - DETECTION: marked `Detected` when a matching alert is found, otherwise `Not Detected` once the expectation expires.
+   - DETECTION: marked `Detected` when a matching alert is found, otherwise left pending until the platform expires it.
    - PREVENTION: marked `Prevented` when an alert evidence that itself matches the expectation has a `detectionStatus`
      or `remediationStatus` of `prevented`, `blocked` or `remediated`, otherwise `Not Prevented`. The alert triage
      status (`new`, `inProgress`, `resolved`) is never used: an alert Defender only detected stays `Not Prevented` once
@@ -188,7 +188,8 @@ On each run, the collector:
 5. Creates an expectation trace for each match, including the alert title and a direct link to the alert in the Defender
    portal (`https://security.microsoft.com/alerts/<AlertId>`).
 
-Expectations that remain unmatched after the 45-minute window are marked as failed (`Not Detected` / `Not Prevented`).
+The collector never writes a miss: an expectation with no matching alert stays pending, so a late alert can still be
+credited, until the platform expires it.
 
 ## Required permissions and API endpoints
 
