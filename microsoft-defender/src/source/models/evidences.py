@@ -1,3 +1,4 @@
+import re
 from collections import defaultdict
 from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address
@@ -6,10 +7,19 @@ from typing import Annotated, Literal, Union
 from pydantic import BaseModel, Discriminator, Field, Tag
 from pydantic.networks import IPvAnyAddress
 from pyoaev.signatures.types import SignatureTypes
+from src.source.hunting_queries import ProcessRef
 
 # detectionStatus or remediationStatus values that mean Defender stopped the
 # activity; the README states the same rule (collectors#730)
 PREVENTED_STATUSES = ("prevented", "blocked", "remediated")
+
+SERVICE_REGISTRY_KEY = re.compile(r"\\Services\\([^\\]+)", re.IGNORECASE)
+
+
+def service_name_of_registry_key(registry_key: str | None) -> str | None:
+    """The service a registry key configures, None for any other key."""
+    found = SERVICE_REGISTRY_KEY.search(registry_key or "")
+    return found.group(1) if found else None
 
 
 class BaseEvidence(BaseModel):
@@ -73,6 +83,19 @@ class processEvidence(BaseEvidence):
         None, alias="parentProcessCreationDateTime"
     )
     mde_device_id: str | None = Field(None, alias="mdeDeviceId")
+
+    @property
+    def ref(self) -> ProcessRef | None:
+        """The process on its device, None when an identifier is missing."""
+        if (
+            self.mde_device_id is None
+            or self.process_id is None
+            or self.process_creation_date_time is None
+        ):
+            return None
+        return ProcessRef(
+            self.mde_device_id, self.process_id, self.process_creation_date_time
+        )
 
     def is_prevented(self) -> bool:
         if self.detection_status in PREVENTED_STATUSES:
@@ -217,6 +240,16 @@ class ipEvidence(BaseEvidence):
         return extract
 
 
+class registryEvidence(BaseEvidence):
+    """A registry key, or one of its values."""
+
+    odata_type: Literal[
+        "#microsoft.graph.security.registryKeyEvidence",
+        "#microsoft.graph.security.registryValueEvidence",
+    ] = Field(..., alias="@odata.type")
+    registry_key: str | None = Field(None, alias="registryKey")
+
+
 class genericEvidence(BaseEvidence):
     odata_type: str = Field(..., alias="@odata.type")
 
@@ -232,6 +265,8 @@ def discriminate_evidence_type(model: dict) -> str:
         "ipEvidence",
     ]:
         return odata_type
+    if odata_type.split(".")[-1] in ["registryKeyEvidence", "registryValueEvidence"]:
+        return "registry"
     return "generic"
 
 
@@ -241,6 +276,7 @@ type Evidence = Annotated[
         Annotated[deviceEvidence, Tag("#microsoft.graph.security.deviceEvidence")],
         Annotated[processEvidence, Tag("#microsoft.graph.security.processEvidence")],
         Annotated[ipEvidence, Tag("#microsoft.graph.security.ipEvidence")],
+        Annotated[registryEvidence, Tag("registry")],
         Annotated[genericEvidence, Tag("generic")],
     ],
     Discriminator(discriminate_evidence_type),

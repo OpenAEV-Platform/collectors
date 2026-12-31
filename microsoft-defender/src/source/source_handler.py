@@ -7,14 +7,53 @@ from pyoaev.apis.inject_expectation.model.expectation import (  # type: ignore[i
 from pyoaev.helpers import OpenAEVDetectionHelper
 from pyoaev.signatures.types import SignatureTypes
 from src.collector.models.source import SourceHandler
-from src.collector.protocols.data_fetcher import FetchParamsHook
+from src.collector.protocols.data_fetcher import DataFetcherProtocol, FetchParamsHook
 from src.collector.protocols.source_data import SourceDataProtocol
-from src.collector.types.collector import AlertData, ExpectationsList, SignatureGroups
+from src.collector.types.collector import (
+    AlertData,
+    ExpectationsList,
+    SignatureGroups,
+    SourceConfig,
+)
 from src.collector.utils.expectation_utils import extract_date_with_fallback
+from src.source.data_fetcher import DefenderDataFetcher
+from src.source.hunting import HuntingMemory
 from src.source.signatures import SUPPORTED_SIGNATURES
+from src.source.source_data import Alert
+
+# Signatures that say where the activity ran, never what ran.
+PLACE_SIGNATURES = (
+    SignatureTypes.SIG_TYPE_HOSTNAME,
+    SignatureTypes.SIG_TYPE_TARGET_HOSTNAME_ADDRESS,
+    SignatureTypes.SIG_TYPE_IPV4_ADDRESS,
+    SignatureTypes.SIG_TYPE_IPV6_ADDRESS,
+    SignatureTypes.SIG_TYPE_SOURCE_IPV4_ADDRESS,
+    SignatureTypes.SIG_TYPE_SOURCE_IPV6_ADDRESS,
+    SignatureTypes.SIG_TYPE_TARGET_IPV4_ADDRESS,
+    SignatureTypes.SIG_TYPE_TARGET_IPV6_ADDRESS,
+)
+IMPLANT_SIGNATURES = (
+    SignatureTypes.SIG_TYPE_PARENT_PROCESS_NAME.value,
+    SignatureTypes.SIG_TYPE_PROCESS_NAME.value,
+)
+REASON_EVIDENCE = "an evidence of the alert names the implant"
+REASON_BLOCKED = "a blocked evidence of the alert belongs to the implant"
+REASON_SIGNATURES = "the evidences of the alert match the expectation signatures"
 
 
 class DefenderSourceHandler(SourceHandler):
+    def __init__(self, config: SourceConfig) -> None:
+        super().__init__(config)
+        # the data fetcher is rebuilt on every cycle, the handler is not
+        self.hunting_memory = HuntingMemory()
+
+    def get_source_data(
+        self, data_fetcher: DataFetcherProtocol
+    ) -> list[SourceDataProtocol]:
+        """Fetch the alerts with the hunting answers of the previous cycles."""
+        if isinstance(data_fetcher, DefenderDataFetcher):
+            data_fetcher.hunting_memory = self.hunting_memory
+        return super().get_source_data(data_fetcher)
 
     @staticmethod
     def build_fetch_params_hook(batch: ExpectationsList) -> FetchParamsHook | None:
@@ -49,6 +88,9 @@ class DefenderSourceHandler(SourceHandler):
         Default weight is 1/3, threshold for matching is 1,
         the size of the intersection does not influence the scoring
         (a.k.a. two match on SIG_TYPE_TARGET_IPV4_ADDRESS is the same value as a single match)
+        The signatures of a place (host names, IP addresses) count for one match
+        together: every inject of an endpoint shares them, so they never reach
+        the threshold without a process, file or command line (collectors#756).
         """
         relax_matching_keys = [
             SignatureTypes.SIG_TYPE_PARENT_PROCESS_NAME,
@@ -62,7 +104,8 @@ class DefenderSourceHandler(SourceHandler):
             SignatureTypes.SIG_TYPE_FILE_NAME: 2 / 3,
         }
 
-        score = 0
+        score = 0.0
+        place_score = 0.0
 
         for key in signature_groups:
             if key in alert_data:
@@ -89,10 +132,12 @@ class DefenderSourceHandler(SourceHandler):
                 else:
                     intersection = set(signature_values) & set(alert_values)
 
-                if intersection:
+                if intersection and key in PLACE_SIGNATURES:
+                    place_score = 1 / 3
+                elif intersection:
                     score += weights.get(key, 1 / 3)
 
-        return score >= 0.99
+        return score + place_score >= 0.99
 
     @classmethod
     def match_expectation_and_sourcedata(
@@ -129,3 +174,35 @@ class DefenderSourceHandler(SourceHandler):
             ):
                 return True, True
         return matchflag, breakflag
+
+    @staticmethod
+    def match_metadata(
+        expectation: DetectionExpectation | PreventionExpectation,
+        data: SourceDataProtocol,
+    ) -> dict[str, str]:
+        """The alert behind a credit and why it matched, so it can be audited."""
+        if not isinstance(data, Alert):
+            return {}
+        implants = [
+            str(signature.value).lower()
+            for signature in expectation.inject_expectation_signatures
+            if signature.type in IMPLANT_SIGNATURES
+        ]
+        attribution = next(
+            (
+                attribution
+                for attribution in data.attributions
+                if any(implant in attribution.implant for implant in implants)
+            ),
+            None,
+        )
+        metadata = {"event_id": data.id, "match_reason": REASON_SIGNATURES}
+        if isinstance(expectation, PreventionExpectation):
+            metadata["match_reason"] = REASON_BLOCKED
+        elif attribution:
+            metadata["match_reason"] = attribution.reason
+            if attribution.evidence_time:
+                metadata["evidence_time"] = attribution.evidence_time.isoformat()
+        elif implants:
+            metadata["match_reason"] = REASON_EVIDENCE
+        return metadata
