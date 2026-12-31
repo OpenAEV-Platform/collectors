@@ -184,7 +184,9 @@ On each run, the collector:
    - PREVENTION: marked `Prevented` when an alert evidence that itself matches the expectation has a `detectionStatus`
      or `remediationStatus` of `prevented`, `blocked` or `remediated`, otherwise `Not Prevented`. The alert triage
      status (`new`, `inProgress`, `resolved`) is never used: an alert Defender only detected stays `Not Prevented` once
-     an analyst or an automated investigation handles it.
+     an analyst or an automated investigation handles it. A blocked status is not always enough: Defender can block the
+     implant after the payload ended. OpenAEV reads the result of the main command on the agent, and shows
+     `Not Prevented` with its reason when that command ran to completion.
 5. Creates an expectation trace for each match, including the alert title and a direct link to the alert in the Defender
    portal (`https://security.microsoft.com/alerts/<AlertId>`).
 
