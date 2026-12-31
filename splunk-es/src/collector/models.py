@@ -176,6 +176,11 @@ class ExpectationResult(BaseModel):
     matched_alerts: list[dict[str, Any]] | None = Field(
         None, description="List of alerts that matched this expectation"
     )
+    matched_alert_row: dict[str, Any] | None = Field(
+        None,
+        description="Splunk search result row of the alert that matched, used to "
+        "name the trace after its rule and to link to it",
+    )
     error_message: str | None = Field(
         None, description="Error message if processing failed"
     )
