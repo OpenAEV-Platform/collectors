@@ -163,9 +163,9 @@ class BasicCollectorEngine:
         3. group the expectation signatures per expectation
         4. transform the OAEVData into alert data usign signature type matching metadata
         5. check for a match between the grouped signatures (3.) with the alert data (4.)
-        6. serialize each data as TraceData
-        7. check for a match between the expectation (0.) and the data (1.)
-        8. create the ExpectationResult using the previous match (7.) and the TraceData (6.)
+        6. check for a match between the expectation (0.) and the data (1.)
+        7. serialize each matched data as TraceData, with the details of the match
+        8. create the ExpectationResult using the previous match (6.) and the TraceData (7.)
         then return a list of all the results produced from the batch
         """
         batch_results = []
@@ -242,11 +242,7 @@ class BasicCollectorEngine:
                         self.logger.info(
                             f"{LOG_PREFIX} Match for expectation {expectation.inject_expectation_id}"
                         )
-                        # (6) serialize data as tracedata
-                        trace = self.source_handler.serialize_as_tracedata(element)
-                        traces.append(trace.model_dump())
-
-                        # (7) match expectation (0) with sourcedata (1)
+                        # (6) match expectation (0) with sourcedata (1)
                         matchflag, breakflag = (
                             self.source_handler.match_expectation_and_sourcedata(
                                 expectation, element
@@ -254,6 +250,15 @@ class BasicCollectorEngine:
                         )
                         if matchflag:
                             matched = True
+                            # (7) serialize the credited data as tracedata: one
+                            # that proves nothing is never the audited source
+                            trace = self.source_handler.serialize_as_tracedata(
+                                element
+                            ).model_dump()
+                            trace["metadata"] = self.source_handler.match_metadata(
+                                expectation, element
+                            )
+                            traces.append(trace)
                         if breakflag:
                             break
 
@@ -265,7 +270,7 @@ class BasicCollectorEngine:
                     self.logger.info(
                         f"{LOG_PREFIX} Expectation {expectation.inject_expectation_id}: matched"
                     )
-                    # (8) create results from step 7 + tracedata (6)
+                    # (8) create results from step 6 + tracedata (7)
                     result = ExpectationResult(
                         expectation_id=str(expectation.inject_expectation_id),
                         is_valid=True,

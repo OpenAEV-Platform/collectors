@@ -32,6 +32,9 @@ class SourceHandlerProtocolTest(unittest.TestCase):
             def serialize_as_tracedata(self, data):
                 return MagicMock()
 
+            def match_metadata(self, expectation, data):
+                return {}
+
             def match_expectation_and_sourcedata(self, expectation, data):
                 return [False, False]
 

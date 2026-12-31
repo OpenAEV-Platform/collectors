@@ -6,7 +6,10 @@ from unittest.mock import MagicMock
 import src.source.source_data as source_data
 from pyoaev.apis.inject_expectation.model.expectation import PreventionExpectation
 from pyoaev.signatures.types import SignatureTypes
+from src.source.attribution import needs_blocked_lookup
 from src.source.data_fetcher import DefenderDataFetcher
+from src.source.hunting import HuntingMemory
+from src.source.hunting_queries import build_blocked_query
 from src.source.models.evidences import fileEvidence, processEvidence
 from src.source.source_handler import DefenderSourceHandler
 
@@ -64,7 +67,7 @@ class TestBlockedHuntingEvidence(unittest.TestCase):
         alert = _alert(evidence=[_process("detected")])
 
         self.assertEqual(alert.prevented_evidences_data(), [])
-        self.assertTrue(DefenderDataFetcher.needs_blocked_drilldown(alert))
+        self.assertTrue(needs_blocked_lookup(alert))
 
     def test_a_blocked_hunting_row_proves_the_prevention(self):
         """The hunting row does prove it, on its own."""
@@ -81,7 +84,7 @@ class TestBlockedHuntingEvidence(unittest.TestCase):
         """No lookup when an evidence already says blocked."""
         alert = _alert(evidence=[_process("blocked")])
 
-        self.assertFalse(DefenderDataFetcher.needs_blocked_drilldown(alert))
+        self.assertFalse(needs_blocked_lookup(alert))
 
     def test_a_non_antivirus_source_is_not_read(self):
         """Only antivirus alerts are read."""
@@ -90,22 +93,20 @@ class TestBlockedHuntingEvidence(unittest.TestCase):
             evidence=[_process("detected")],
         )
 
-        self.assertFalse(DefenderDataFetcher.needs_blocked_drilldown(alert))
+        self.assertFalse(needs_blocked_lookup(alert))
 
     def test_the_query_reads_only_blocked_rows_of_the_alert(self):
         """The KQL names the alert and keeps blocked rows."""
         alert = _alert(evidence=[_process("detected")])
 
-        query = DefenderDataFetcher.build_blocked_hunting_query(alert)
+        query = build_blocked_query([alert.id])
 
-        self.assertIn('AlertId == "3c1f4a52-0b7e-4f14-9f0e-1c0d8b6e7a11"', query)
+        self.assertIn('AlertId in ("3c1f4a52-0b7e-4f14-9f0e-1c0d8b6e7a11")', query)
         self.assertIn("DetectionStatus in~", query)
         self.assertIn("EntityType", query)
         self.assertIn("ProcessCommandLine", query)
-        self.assertIsNone(
-            DefenderDataFetcher.build_blocked_hunting_query(
-                _alert().model_copy(update={"id": 'x" or 1 == 1 //'})
-            )
+        self.assertFalse(
+            needs_blocked_lookup(alert.model_copy(update={"id": 'x" or 1 == 1 //'}))
         )
 
 
@@ -125,22 +126,22 @@ def _expected_prevention(
 def _run_drilldown(alert, blocked_rows, ancestry_rows=None):
     """Run drill_down through the real hunting-response parser with fake HTTP."""
     fetcher = DefenderDataFetcher.__new__(DefenderDataFetcher)
-    fetcher._drilldown_available = True
+    fetcher.hunting_memory = HuntingMemory()
     fetcher.auth_client = MagicMock()
     fetcher.auth_client.get_access_token.return_value = "token"
     fetcher.session = MagicMock()
     fetcher._build_url = lambda path: f"https://example.test/{path}"
     queries = []
 
-    def fake_post(url, headers=None, json=None):
+    def fake_post(url, headers=None, json=None, timeout=None):
         query = json["Query"]
         queries.append(query)
         response = MagicMock()
         response.status_code = 200
         response.raise_for_status.return_value = None
-        if "AlertEvidence" in query:
-            rows = blocked_rows
-        elif ancestry_rows is not None and "DeviceProcessEvents" in query:
+        if "DetectionStatus" in query:
+            rows = [{"AlertId": alert.id, **row} for row in blocked_rows]
+        elif ancestry_rows is not None and query.startswith("DeviceProcessEvents"):
             rows = ancestry_rows
         else:
             rows = []
@@ -174,15 +175,14 @@ class TestBlockedHuntingEndToEnd(unittest.TestCase):
             "da637551227677560813_-961444813",
         ):
             alert = _alert(alert_id=alert_id, evidence=[_process("detected")])
-            query = DefenderDataFetcher.build_blocked_hunting_query(alert)
-            self.assertIsNotNone(query, alert_id)
-            self.assertIn(f'AlertId == "{alert_id}"', query)
+            queries = _run_drilldown(alert, [])
+            self.assertIn(f'AlertId in ("{alert_id}")', queries[0])
 
     def test_child_tool_evidence_still_reads_the_block(self):
         """An ancestry drill-down does not skip the blocked lookup."""
         alert = self._alert_with_child_tool()
-        self.assertTrue(DefenderDataFetcher.needs_drilldown(alert))
-        self.assertTrue(DefenderDataFetcher.needs_blocked_drilldown(alert))
+        self.assertTrue(alert.unexplained_roots())
+        self.assertTrue(needs_blocked_lookup(alert))
         queries = _run_drilldown(
             alert,
             [
@@ -277,12 +277,15 @@ class TestBlockedHuntingEndToEnd(unittest.TestCase):
             ],
             ancestry_rows=[
                 {
+                    "DeviceId": "device-1",
+                    "ProcessId": 4100,
+                    "ProcessCreationTime": "2026-12-12T08:07:38Z",
                     "InitiatingProcessFileName": IMPLANT,
                     "InitiatingProcessParentFileName": "",
                 }
             ],
         )
-        self.assertIn(IMPLANT, alert.drilldown_process_names)
+        self.assertIn(IMPLANT, alert.attributed_implants())
         result = DefenderSourceHandler.match_expectation_and_sourcedata(
             _expected_prevention(), alert
         )

@@ -55,6 +55,12 @@ class SourceHandlerProtocol(Protocol):
     def serialize_as_tracedata(data: SourceDataProtocol) -> TraceData: ...
 
     @staticmethod
+    def match_metadata(
+        expectation: DetectionExpectation | PreventionExpectation,
+        data: SourceDataProtocol,
+    ) -> dict[str, str]: ...
+
+    @staticmethod
     def match_expectation_and_sourcedata(
         expectation: DetectionExpectation | PreventionExpectation,
         data: SourceDataProtocol,

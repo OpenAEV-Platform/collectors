@@ -82,6 +82,9 @@ class ExpectationTrace(BaseModel):
     inject_expectation_trace_date: str = Field(
         description="Date when the trace was created (ISO format string)"
     )
+    inject_expectation_trace_metadata: dict[str, str] | None = Field(
+        None, description="Details of the match, such as the alert id and the reason"
+    )
 
     @field_validator("inject_expectation_trace_expectation")
     @classmethod
@@ -178,20 +181,25 @@ class ExpectationTrace(BaseModel):
             raise ValueError("Trace date cannot be empty")
         return v.strip()
 
-    def to_api_dict(self) -> dict[str, str]:
+    def to_api_dict(self) -> dict[str, Any]:
         """Convert the model to a dictionary suitable for API submission.
 
         This method ensures all values are strings as expected by the API,
         replacing the manual sanitization logic in the expectation manager.
+        The metadata is an object, sent only when there is one.
 
         Returns:
-            Dict with all values converted to strings.
+            Dict with all values converted to strings, except the metadata.
 
         """
-        return {
+        metadata_field = "inject_expectation_trace_metadata"
+        api_dict: dict[str, Any] = {
             key: str(value) if value is not None else ""
-            for key, value in self.model_dump().items()
+            for key, value in self.model_dump(exclude={metadata_field}).items()
         }
+        if self.inject_expectation_trace_metadata:
+            api_dict[metadata_field] = self.inject_expectation_trace_metadata
+        return api_dict
 
     @classmethod
     def from_result(
@@ -212,6 +220,7 @@ class ExpectationTrace(BaseModel):
             inject_expectation_trace_alert_name=alert_name,
             inject_expectation_trace_alert_link=trace_link,
             inject_expectation_trace_date=date_str,
+            inject_expectation_trace_metadata=matching_data.get("metadata"),
         )
 
 
