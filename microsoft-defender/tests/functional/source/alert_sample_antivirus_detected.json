@@ -1,0 +1,34 @@
+{
+  "id": "da637000000000000000_1",
+  "title": "An active 'implant' malware in a command line was prevented from executing",
+  "status": "resolved",
+  "serviceSource": "microsoftDefenderForEndpoint",
+  "detectionSource": "antivirus",
+  "alertWebUrl": "https://security.microsoft.com/alerts/da637000000000000000_1?tid=f00ba1",
+  "lastActivityDateTime": "2026-12-12T08:07:38Z",
+  "lastUpdateDateTime": "2026-12-12T08:07:38Z",
+  "evidence": [
+    {
+      "@odata.type": "#microsoft.graph.security.processEvidence",
+      "detectionStatus": "detected",
+      "remediationStatus": "active",
+      "createdDateTime": "2026-12-12T08:07:38Z",
+      "imageFile": {
+        "fileName": "oaev-implant-3f2a.exe"
+      },
+      "processCommandLine": "C:\\Temp\\oaev-implant-3f2a.exe -d",
+      "processId": 4100,
+      "mdeDeviceId": "device-functional"
+    },
+    {
+      "@odata.type": "#microsoft.graph.security.fileEvidence",
+      "detectionStatus": "detected",
+      "remediationStatus": "active",
+      "createdDateTime": "2026-12-12T08:07:38Z",
+      "fileDetails": {
+        "fileName": "oaev-implant-3f2a.exe",
+        "filePath": "C:\\Temp\\oaev-implant-3f2a.exe"
+      }
+    }
+  ]
+}

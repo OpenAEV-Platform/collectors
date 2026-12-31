@@ -1,0 +1,9 @@
+{
+  "results": [
+    {
+      "EntityType": "Process",
+      "FileName": "oaev-implant-3f2a.exe",
+      "ProcessCommandLine": "C:\\Temp\\oaev-implant-3f2a.exe -d"
+    }
+  ]
+}
