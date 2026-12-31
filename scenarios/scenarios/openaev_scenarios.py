@@ -1,5 +1,5 @@
 """The scenarios collector: it follows a channel of the scenarios repository's releases and
-hands each new release, once checked, to the platform's catalogue. By default it runs dry: it
+hands each new release, once checked, to the platform's catalogue. In dry run, it only
 checks the release and says what it would send."""
 
 from pyoaev.configuration import Configuration
