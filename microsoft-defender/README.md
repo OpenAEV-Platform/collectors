@@ -201,7 +201,8 @@ credited, until the platform expires it.
   - `POST https://login.microsoftonline.com/<tenant_id>/oauth2/v2.0/token` (OAuth2 client-credentials authentication)
   - `GET /security/alerts_v2` (Microsoft Graph Security Alerts v2)
   - `POST /security/runHuntingQuery` (advanced hunting drill-down, only for alerts whose process evidences name a child
-    tool and no implant, or alerts with device evidence only such as custom detections)
+    tool and no implant, alerts with device evidence only such as custom detections, or antivirus alerts with no
+    prevented evidence)
 - Reference: [Microsoft Graph permissions reference](https://learn.microsoft.com/en-us/graph/permissions-reference) and
   [alerts v2](https://learn.microsoft.com/en-us/graph/api/resources/security-alert).
 
@@ -229,5 +230,9 @@ graph query, and the matching decisions. A common cause of "nothing detected" is
   ordered by that implant's latest activity, and keeps at most 500 names (a cap reached is logged with the alert id).
   The implant name of the expected inject must be in those rows: the host and the time alone never match. Identical
   queries run once per fetch and share the 50-query cap.
+- Microsoft Graph can serve the evidence of a Defender Antivirus block as `detected` only. When an alert whose
+  `detectionSource` is `antivirus` carries no prevented evidence, the collector reads the `Blocked` or `Prevented`
+  process and file rows of that alert in the `AlertEvidence` hunting table. Each row counts as one prevented evidence
+  and must match the expectation by itself.
 - The required Microsoft permissions and endpoints reflect the current implementation. Microsoft may change its API over
   time, so always confirm against the official documentation before deploying.
