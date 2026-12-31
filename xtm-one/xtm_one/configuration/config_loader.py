@@ -46,6 +46,12 @@ class ConfigLoader(SettingsLoader):
                 "xtm_one_url": {"data": self.collector.xtm_one_url},
                 "xtm_one_token": {"data": self.collector.xtm_one_token},
                 "validate_expectations": {"data": self.collector.validate_expectations},
+                "validate_agent_hijacking": {
+                    "data": self.collector.validate_agent_hijacking
+                },
+                "agent_hijacking_agent_ids": {
+                    "data": self.collector.agent_hijacking_agent_ids
+                },
                 "include_bare_models": {"data": self.collector.include_bare_models},
                 "agent_tags": {"data": self.collector.agent_tags},
             },
