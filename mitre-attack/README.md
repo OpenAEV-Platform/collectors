@@ -156,7 +156,9 @@ On each run, the collector:
 1. Downloads the Enterprise ATT&CK STIX bundle from the public MITRE CTI GitHub repository.
 2. Splits the STIX objects into tactics (`x-mitre-tactic`), attack patterns (`attack-pattern`, excluding revoked ones),
    and `subtechnique-of` relationships.
-3. Upserts the tactics as kill chain phases (kill chain name `mitre-attack`).
+3. Upserts the tactics as kill chain phases (kill chain name `mitre-attack`), in the order of the matrix published in
+   the bundle (`tactic_refs` of the `x-mitre-matrix` object). A tactic outside the matrix goes after the known ones. When
+   the bundle has no matrix, the collector logs a warning and the platform applies its default order.
 4. Upserts the techniques and sub-techniques as attack patterns, linking each to its kill chain phases and, for
    sub-techniques, to its parent technique. Attack patterns are sent in batches of `COLLECTOR_BATCH_SIZE` (`0` sends
    them all in one call), techniques first and sub-techniques after, so that every parent technique exists in OpenAEV

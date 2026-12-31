@@ -27,7 +27,22 @@ class OpenAEVMitre(CollectorDaemon):
         )
         self.session = requests.Session()
 
-    def _kill_chain_phases(self, tactics):
+    def _tactic_order(self, matrices):
+        """Maps each tactic STIX id to its position in the matrix published by MITRE,
+        so that an ATT&CK release adding or renaming a tactic needs no change here."""
+        order = {}
+        for matrix in matrices:
+            for tactic_id in matrix.get("tactic_refs", []):
+                order.setdefault(tactic_id, len(order))
+        if not order:
+            self.logger.warning(
+                "No tactic order found in the ATT&CK bundle, "
+                "the platform applies its default order"
+            )
+        return order
+
+    def _kill_chain_phases(self, tactics, matrices):
+        tactic_order = self._tactic_order(matrices)
         kill_chain_name = "mitre-attack"
         kill_chain_phases = []
         for tactic in tactics:
@@ -48,6 +63,11 @@ class OpenAEVMitre(CollectorDaemon):
                 "phase_name": phase_name,
                 "phase_description": phase_description,
             }
+            if tactic_order:
+                # A tactic outside the matrix goes after the known ones
+                kill_chain_phase["phase_order"] = tactic_order.get(
+                    phase_stix_id, len(tactic_order)
+                )
             kill_chain_phases.append(kill_chain_phase)
         result = self.api.kill_chain_phase.upsert(kill_chain_phases)
         return result
@@ -127,6 +147,7 @@ class OpenAEVMitre(CollectorDaemon):
 
         enterprise_attack = response.json()
         objects = enterprise_attack.get("objects")
+        matrices = []
         tactics = []
         attack_patterns = []
         relationships = []
@@ -135,6 +156,12 @@ class OpenAEVMitre(CollectorDaemon):
             object_type = item.get("type")
             if object_type == "attack-pattern" and not item.get("revoked"):
                 attack_patterns.append(item)
+            if (
+                object_type == "x-mitre-matrix"
+                and not item.get("revoked")
+                and not item.get("x_mitre_deprecated")
+            ):
+                matrices.append(item)
             if object_type == "x-mitre-tactic":
                 tactics.append(item)
             if (
@@ -143,7 +170,7 @@ class OpenAEVMitre(CollectorDaemon):
             ):
                 relationships.append(item)
         # Sync kill chain phases
-        kill_chain_phases = self._kill_chain_phases(tactics)
+        kill_chain_phases = self._kill_chain_phases(tactics, matrices)
         # Sync attack patterns
         self._attack_patterns(attack_patterns, kill_chain_phases, relationships)
 
