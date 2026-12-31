@@ -227,7 +227,7 @@ def test_rejected_web_base_url_error_does_not_echo_credentials(
     assert all("s3cr3t" not in message for message in messages)  # noqa: S101
 
 
-def test_logging_is_disabled_by_default(monkeypatch, required_env):  # type: ignore
+def test_logging_is_off_without_index(monkeypatch, required_env):  # type: ignore
     """Without the Logging settings, Logging is off and no index is set."""
     # Act
     config = _ConfigLoaderSplunkES()
@@ -235,6 +235,20 @@ def test_logging_is_disabled_by_default(monkeypatch, required_env):  # type: ign
     # Assert
     assert config.logging_enabled is False  # noqa: S101
     assert config.logging_indexes is None  # noqa: S101
+
+
+def test_logging_is_enabled_by_default_with_an_index(
+    monkeypatch, required_env
+):  # type: ignore
+    """Setting the indexes is enough to turn Logging on."""
+    # Arrange
+    monkeypatch.setenv("SPLUNKES_LOGGING_INDEXES", "sysmon")
+
+    # Act
+    config = _ConfigLoaderSplunkES()
+
+    # Assert
+    assert config.logging_enabled is True  # noqa: S101
 
 
 def test_logging_indexes_are_kept_as_written(monkeypatch, required_env):  # type: ignore
@@ -252,18 +266,20 @@ def test_logging_indexes_are_kept_as_written(monkeypatch, required_env):  # type
 
 
 @pytest.mark.parametrize("indexes", [None, "", "  ", ",, "])
-def test_logging_enabled_without_index_fails(
+def test_logging_enabled_without_index_is_off(
     monkeypatch, required_env, indexes
 ):  # type: ignore
-    """Enabling Logging without any index fails at startup with a clear message."""
+    """Without any index, the collector starts with Logging off."""
     # Arrange
     monkeypatch.setenv("SPLUNKES_LOGGING_ENABLED", "true")
     if indexes is not None:
         monkeypatch.setenv("SPLUNKES_LOGGING_INDEXES", indexes)
 
-    # Act / Assert
-    with pytest.raises(ValidationError, match="SPLUNKES_LOGGING_INDEXES is empty"):
-        _ConfigLoaderSplunkES()
+    # Act
+    config = _ConfigLoaderSplunkES()
+
+    # Assert
+    assert config.logging_enabled is False  # noqa: S101
 
 
 def test_logging_settings_leave_detection_settings_unchanged(
@@ -446,19 +462,17 @@ INVALID_LOGGING_IDS = [
 ]
 
 
-@pytest.mark.parametrize("flag", [None, "false"], ids=["flag-unset", "flag-false"])
 @pytest.mark.parametrize(
     ("variable", "value", "field", "default"),
     INVALID_LOGGING_SETTINGS,
     ids=INVALID_LOGGING_IDS,
 )
 def test_invalid_logging_setting_is_ignored_when_logging_is_disabled(
-    monkeypatch, required_env, caplog, flag, variable, value, field, default
+    monkeypatch, required_env, caplog, variable, value, field, default
 ):  # type: ignore
     """Logging off: an invalid Logging setting never stops the collector."""
     # Arrange
-    if flag is not None:
-        monkeypatch.setenv("SPLUNKES_LOGGING_ENABLED", flag)
+    monkeypatch.setenv("SPLUNKES_LOGGING_ENABLED", "false")
     monkeypatch.setenv(variable, value)
 
     # Act

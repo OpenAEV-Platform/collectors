@@ -105,7 +105,7 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
     )
     logging_enabled: bool = Field(
         alias="SPLUNKES_LOGGING_ENABLED",
-        default=False,
+        default=True,
         description="Search raw-event indexes to answer LOGGING expectations. "
         "Requires SPLUNKES_LOGGING_INDEXES.",
     )
@@ -234,21 +234,16 @@ class _ConfigLoaderSplunkES(ConfigBaseSettings):
 
     @model_validator(mode="after")
     def _require_logging_indexes(self) -> "_ConfigLoaderSplunkES":
-        """Require at least one index when Logging is enabled.
+        """Turn Logging off without any index.
 
         There is no default index on purpose: searching the wrong one would
         turn every LOGGING expectation into "Not Logged".
-
-        Raises:
-            ValueError: If Logging is enabled without any index.
-
         """
         if self.logging_enabled and not (self.logging_indexes or "").strip(", "):
-            raise ValueError(
-                "SPLUNKES_LOGGING_ENABLED is true but SPLUNKES_LOGGING_INDEXES "
-                "is empty: set the raw-event indexes to search, e.g. "
-                "SPLUNKES_LOGGING_INDEXES=sysmon,wineventlog"
+            logging.getLogger(__name__).info(
+                f"{LOG_PREFIX} Logging is off: SPLUNKES_LOGGING_INDEXES is empty"
             )
+            self.logging_enabled = False
         return self
 
     # Defined last on purpose: it wraps the other validators of these fields.

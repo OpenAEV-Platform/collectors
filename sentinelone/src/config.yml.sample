@@ -15,7 +15,7 @@ sentinelone:
   base_url: "http://change.me"
   api_key: "ChangeMe"
   # LOGGING expectations: search raw events for the inject's activity.
-  # Off by default. Needs enable_deep_visibility_search: true too.
+  # On by default. Needs enable_deep_visibility_search: true too.
   # enable_deep_visibility_search: true
   # logging_enabled: true
   # Longest time between two Logging searches of the same expectation (at most

@@ -54,7 +54,7 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
     )
     enable_deep_visibility_search: bool = Field(
         alias="SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH",
-        default=False,
+        default=True,
         description=(
             "Allow the collector to search raw events (Deep Visibility on "
             "self-hosted, Event Search on SaaS). Used to validate static-engine "
@@ -92,7 +92,7 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
     )
     logging_enabled: bool = Field(
         alias="SENTINELONE_LOGGING_ENABLED",
-        default=False,
+        default=True,
         description="Search raw events to answer LOGGING expectations. "
         "Requires SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH.",
     )
@@ -141,23 +141,14 @@ class _ConfigLoaderSentinelOne(ConfigBaseSettings):
 
     @model_validator(mode="after")
     def _require_deep_visibility_search(self) -> "_ConfigLoaderSentinelOne":
-        """Require raw-event search when Logging is enabled.
-
-        Logging searches raw events, and the Deep Visibility search setting is
-        what allows the collector to do that. Stopping at startup shows the
-        mistake at once, instead of a collector that never answers LOGGING.
-
-        Raises:
-            ValueError: If Logging is enabled while raw-event search is not.
-
-        """
+        """Turn Logging off when raw-event search is off: Logging needs it."""
         if self.logging_enabled and not self.enable_deep_visibility_search:
-            raise ValueError(
-                "SENTINELONE_LOGGING_ENABLED is true but "
-                "SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH is not: Logging "
-                "searches raw events, so set both to true (the token needs the "
-                "Deep Visibility permission)"
+            logging.getLogger(__name__).info(
+                f"{LOG_PREFIX} Logging is off: it needs "
+                "SENTINELONE_ENABLE_DEEP_VISIBILITY_SEARCH=true"
             )
+            # The model is frozen: a plain assignment is refused.
+            object.__setattr__(self, "logging_enabled", False)
         return self
 
     # Defined last on purpose: it wraps the other validators of this field.
