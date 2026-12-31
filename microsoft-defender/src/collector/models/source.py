@@ -170,6 +170,16 @@ class SourceHandler(SourceHandlerProtocol):
         return trace
 
     @staticmethod
+    def match_metadata(
+        expectation: DetectionExpectation | PreventionExpectation,
+        data: SourceDataProtocol,
+    ) -> dict[str, str]:
+        """
+        details of a match written in its trace, none by default
+        """
+        return {}
+
+    @staticmethod
     def match_expectation_and_sourcedata(
         expectation: DetectionExpectation | PreventionExpectation,
         data: SourceDataProtocol,

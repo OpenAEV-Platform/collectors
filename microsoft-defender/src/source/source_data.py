@@ -1,21 +1,34 @@
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import AnyHttpUrl, BaseModel, Field, model_validator
 from pyoaev.signatures.types import SignatureTypes
 from src.collector.models.data import OAEVData, TraceData
+from src.source.hunting_queries import IMPLANT_NAME_MARKER, ProcessRef
 from src.source.models.evidences import (
     Evidence,
     deviceEvidence,
     fileEvidence,
     processEvidence,
+    registryEvidence,
+    service_name_of_registry_key,
 )
 
 # bound of the walk up a process tree, against a malformed or cyclic evidence list
 MAX_PROCESS_CHAIN_DEPTH = 32
 
 ProcessKey = tuple[str | None, int]
+
+
+@dataclass(frozen=True)
+class Attribution:
+    """An implant tied to an alert, with the reason written in the trace."""
+
+    implant: str
+    reason: str
+    evidence_time: datetime | None = None
 
 
 class Alert(BaseModel):
@@ -49,8 +62,12 @@ class Alert(BaseModel):
     )
     evidence: list[Evidence]
     raw: dict[str, Any] = Field(default_factory=dict)
-    # ancestor process names read through the hunting drill-down (collectors#611)
-    drilldown_process_names: list[str] = Field(default_factory=list, exclude=True)
+    # implants tied to the alert through hunting (collectors#611, #753, #756)
+    attributions: list[Attribution] = Field(default_factory=list, exclude=True)
+    # the same implants, by the root of the process chain they started
+    implants_by_process: dict[ProcessRef, set[str]] = Field(
+        default_factory=dict, exclude=True
+    )
     # process or file evidences Defender blocked while Graph served the alert's
     # own copy as detected, read back through advanced hunting (collectors#754)
     hunting_blocked_evidences: list[processEvidence | fileEvidence] = Field(
@@ -68,14 +85,14 @@ class Alert(BaseModel):
         """Cycle through all evidence to extract signature-related elements."""
         evidences_data: defaultdict[SignatureTypes, set[str]] = defaultdict(set)
 
-        for el in self.evidence:
+        for el in [*self.evidence, *self.hunting_blocked_evidences]:
             subdata = el.extract_evidences()
             for key, value in subdata.items():
                 evidences_data[key].update(value)
 
         # a child tool (reg.exe, cmd.exe) inherits the names of its ancestors,
         # so its process evidence matches the implant that started the chain
-        inherited = self.chained_process_names() | set(self.drilldown_process_names)
+        inherited = self.chained_process_names() | self.attributed_implants()
         if inherited:
             evidences_data[SignatureTypes.SIG_TYPE_PROCESS_NAME].update(inherited)
             evidences_data[SignatureTypes.SIG_TYPE_PARENT_PROCESS_NAME].update(
@@ -87,6 +104,27 @@ class Alert(BaseModel):
     def process_evidences(self) -> list[processEvidence]:
         """The process evidences of the alert."""
         return [el for el in self.evidence if isinstance(el, processEvidence)]
+
+    def add_attribution(
+        self, attribution: Attribution, process: ProcessRef | None = None
+    ) -> None:
+        """Tie an implant to the alert, and to the process chain it started."""
+        self.attributions.append(attribution)
+        if process is not None:
+            self.implants_by_process.setdefault(process, set()).add(attribution.implant)
+
+    def attributed_implants(self) -> set[str]:
+        """The implants tied to the alert through hunting."""
+        return {attribution.implant for attribution in self.attributions}
+
+    def service_names(self) -> set[str]:
+        """The services whose registry key is an evidence of the alert."""
+        names = {
+            service_name_of_registry_key(el.registry_key)
+            for el in self.evidence
+            if isinstance(el, registryEvidence)
+        }
+        return {name for name in names if name}
 
     @property
     def detection_source(self) -> str:
@@ -182,14 +220,62 @@ class Alert(BaseModel):
             return None
         return candidates[0]
 
-    def chain_roots(self) -> list[processEvidence]:
-        """Process evidences whose parent is not among the alert's evidences."""
+    def _root(
+        self,
+        process: processEvidence,
+        by_key: dict[ProcessKey, list[processEvidence]],
+    ) -> processEvidence:
+        """The oldest ancestor of one process among the alert's evidences."""
+        for _ in range(MAX_PROCESS_CHAIN_DEPTH):
+            parent = self._find_parent(process, by_key)
+            if parent is None:
+                break
+            process = parent
+        return process
+
+    def _own_copy(self, process: processEvidence) -> processEvidence:
+        """The alert's own evidence of a process read back through hunting."""
+        for own in self.process_evidences():
+            if own.ref is not None and own.ref == process.ref:
+                return own
+        return process
+
+    def unexplained_roots(self) -> list[processEvidence]:
+        """The roots of the process chains where nothing names an implant.
+
+        Decided for each chain: an implant named in one chain of the alert says
+        nothing about the others (collectors#753).
+        """
         by_key = self._process_index()
-        return [
-            process
-            for process in self.process_evidences()
-            if self._find_parent(process, by_key) is None
+        roots: dict[int, processEvidence] = {}
+        explained: set[int] = set()
+        blocked = [
+            self._own_copy(el)
+            for el in self.hunting_blocked_evidences
+            if isinstance(el, processEvidence) and el.ref is not None
         ]
+        for process in [*self.process_evidences(), *blocked]:
+            root = self._root(process, by_key)
+            roots[id(root)] = root
+            if any(
+                IMPLANT_NAME_MARKER in name.lower()
+                for name in self._image_names(process)
+            ):
+                explained.add(id(root))
+        return [root for key, root in roots.items() if key not in explained]
+
+    def _inherited_names(
+        self,
+        process: processEvidence,
+        by_key: dict[ProcessKey, list[processEvidence]],
+    ) -> set[str]:
+        """Names of the ancestors of one process, read in the alert or in hunting."""
+        process = self._own_copy(process)
+        names = self._ancestor_names(process, by_key)
+        root = self._root(process, by_key).ref
+        if root is not None:
+            names |= self.implants_by_process.get(root, set())
+        return names
 
     def prevented_evidences_data(
         self,
@@ -199,27 +285,21 @@ class Alert(BaseModel):
         Each entry holds the elements of ONE prevented evidence, so a prevention
         expectation is validated only by a blocked evidence that itself matches
         the expected process or implant (collectors#675): a blocked process
-        carries the names of its ancestors in the alert's process chain, and the
-        drill-down ancestors when the alert was drilled down (collectors#611).
+        carries the names of its own ancestors, those in the alert and those read
+        through hunting (collectors#611). A block read back through hunting
+        follows the same rule (collectors#754): without process identifiers it
+        has no ancestor and matches on its own file or command line alone.
         """
         by_key = self._process_index()
         prevented: list[defaultdict[SignatureTypes, set[str]]] = []
-        # the hunting drill-down contributes its blocked rows as evidence of
-        # their own, so the one-evidence rule of #675 still holds (collectors#754).
-        # Only the alert's own process evidences inherit chain or drill-down
-        # ancestors; a hunting row matches on its own file or command-line data.
-        evidence_sources = [(el, True) for el in self.evidence]
-        evidence_sources += [(el, False) for el in self.hunting_blocked_evidences]
-        for el, allow_ancestry in evidence_sources:
+        for el in [*self.evidence, *self.hunting_blocked_evidences]:
             if not el.is_prevented():
                 continue
             data: defaultdict[SignatureTypes, set[str]] = defaultdict(set)
             for key, value in el.extract_evidences().items():
                 data[key].update(value)
-            if allow_ancestry and isinstance(el, processEvidence):
-                inherited = self._ancestor_names(el, by_key) | set(
-                    self.drilldown_process_names
-                )
+            if isinstance(el, processEvidence):
+                inherited = self._inherited_names(el, by_key)
                 if inherited:
                     data[SignatureTypes.SIG_TYPE_PROCESS_NAME].update(inherited)
                     data[SignatureTypes.SIG_TYPE_PARENT_PROCESS_NAME].update(inherited)

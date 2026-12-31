@@ -2,9 +2,9 @@
 
 The Microsoft Defender collector validates OpenAEV detection and prevention expectations against
 [Microsoft Defender for Endpoint](https://www.microsoft.com/en-us/security/business/endpoint-security/microsoft-defender-endpoint),
-Microsoft's endpoint detection and response (EDR) platform. After OpenAEV agents execute attacks, the collector runs a
-Microsoft Graph Advanced Hunting query and correlates the resulting alerts with the related injects to confirm whether
-the activity was detected and/or prevented.
+Microsoft's endpoint detection and response (EDR) platform. After OpenAEV agents execute attacks, the collector reads the
+Defender alerts through Microsoft Graph and correlates them with the related injects to confirm whether the activity was
+detected and/or prevented.
 
 ## Table of Contents
 
@@ -21,6 +21,8 @@ the activity was detected and/or prevented.
     - [Manual Deployment](#manual-deployment)
   - [Usage](#usage)
   - [Behavior](#behavior)
+    - [How an alert is attributed to an inject](#how-an-alert-is-attributed-to-an-inject)
+    - [Advanced hunting usage](#advanced-hunting-usage)
   - [Required permissions and API endpoints](#required-permissions-and-api-endpoints)
   - [Debugging](#debugging)
   - [Additional information](#additional-information)
@@ -161,48 +163,78 @@ flowchart LR
         R[Updated expectations + traces]
     end
     subgraph Microsoft Defender
-        A[Microsoft Graph Advanced Hunting]
+        A[Microsoft Graph alerts]
+        H[Microsoft Graph advanced hunting]
     end
     C(Microsoft Defender collector)
     E -->|poll unfilled expectations| C
-    C -->|run KQL hunting query, last 45 min| A
     A -->|alerts with evidence| C
-    C -->|match on process signatures| R
+    C <-->|process trees behind the alerts| H
+    C -->|match on the implant of each inject| R
 ```
 
 On each run, the collector:
 
 1. Fetches the unfilled expectations assigned to this collector from OpenAEV.
-2. Runs a Microsoft Graph Advanced Hunting (`runHuntingQuery`) KQL query that joins alert evidence with the device
-   process tree and keeps only alerts whose process tree contains an `oaev-implant-*` ancestor, looking back 45 minutes.
-3. Matches alerts to expectations using these signatures: `parent_process_name` (fuzzy, score 95), `process_name`
-   (simple), `command_line` (fuzzy, score 60), `file_name` (fuzzy, score 80), `hostname` (fuzzy, score 80), and
-   `ipv4_address` / `ipv6_address` (fuzzy, score 80). Values are compared in lowercase because the query lowercases file
-   names.
+2. Reads the Defender alerts updated since the oldest of them, then ties each alert to the implants that raised it (see
+   [How an alert is attributed to an inject](#how-an-alert-is-attributed-to-an-inject)).
+3. Matches alerts to expectations. The name of the implant (`parent_process_name`) is enough on its own. A process name, a
+   command line or a file name needs one more signature. Host names and IP addresses count as one signature together: all
+   the injects of an endpoint share them, so they never match without a process, a file or a command line.
 4. Updates each matched expectation:
    - DETECTION: marked `Detected` when a matching alert is found, otherwise left pending until the platform expires it.
    - PREVENTION: marked `Prevented` when an alert evidence that itself matches the expectation has a `detectionStatus`
      or `remediationStatus` of `prevented`, `blocked` or `remediated`, otherwise `Not Prevented`. The alert triage
      status (`new`, `inProgress`, `resolved`) is never used: an alert Defender only detected stays `Not Prevented` once
      an analyst or an automated investigation handles it.
-5. Creates an expectation trace for each match, including the alert title and a direct link to the alert in the Defender
-   portal (`https://security.microsoft.com/alerts/<AlertId>`).
+5. Creates an expectation trace for each match, with the title of the alert that proves it, a direct link to it in the
+   Defender portal, and in the trace metadata the alert id (`event_id`), the reason of the match (`match_reason`) and the
+   time of the evidence (`evidence_time`).
 
 The collector never writes a miss: an expectation with no matching alert stays pending, so a late alert can still be
 credited, until the platform expires it.
+
+### How an alert is attributed to an inject
+
+An implant is credited when its process tree produced an evidence of the alert, never because it was running on the same
+device while the alert was active. The decision is taken for each evidence, not for the alert: one alert can credit several
+injects, and an evidence added to an old or resolved alert is judged on its own time and process.
+
+| Evidence of the alert | How the implant is found |
+|-----------------------|--------------------------|
+| A process or a file named after the implant | Read in the alert itself. |
+| Any other process | Its ancestors, in the alert first, then through advanced hunting. A process is identified by its device, its id and its creation time. Each process chain of the alert is read on its own. |
+| The device only (custom detection rules) | The event recorded at the exact time of each device row of the alert, then the ancestors of the process that caused it. |
+| A service registered by `services.exe` | The command that created or configured a service of that name in the 30 seconds before. |
+| An event recorded without any process | The implant that ran in the 10 seconds before, when no other implant ran on the device in the last 2 minutes. |
+
+When several implants are possible and none is tied to the evidence, nobody is credited and the expectations stay pending.
+
+The inject status is not used: an inject in error can have run part of its payload and raised a real alert. An inject that
+stopped at its prerequisite check raises no alert, so nothing credits it.
+
+### Advanced hunting usage
+
+- Lookups are grouped, up to 50 per query, and at most 20 queries run in one cycle, the most recent alerts first.
+- Answers are kept 30 minutes between cycles, 4 minutes when the event is not available in hunting yet.
+- When Microsoft Graph throttles hunting (HTTP 429), a `Retry-After` of at most 30 seconds is waited for once. A longer one
+  is respected by the next cycles, which send no hunting query until it is over.
+- Throttling, a failure, a missing permission or the query cap never discards the alerts already read: they are matched on
+  their own evidence, and the expectations that needed the missing answer stay pending for the next cycle. The log names
+  the alerts concerned and counts the queries, the answers reused and the throttled calls.
 
 ## Required permissions and API endpoints
 
 - Required permission: an Entra ID (Azure AD) application with the Microsoft Graph **`SecurityAlert.Read.All`**
   application permission, with admin consent granted.
-- Optional permission: **`ThreatHunting.Read.All`** (application, admin consent) enables the drill-down below; without
-  it the drill-down is skipped (one warning per fetch) and matching works on the alert evidences alone.
+- Recommended permission: **`ThreatHunting.Read.All`** (application, admin consent). Without it the hunting lookups are
+  skipped (one warning per cycle) and only an alert whose own evidence names the implant is matched: custom detections,
+  service creations and child tools are not.
 - API endpoints used:
   - `POST https://login.microsoftonline.com/<tenant_id>/oauth2/v2.0/token` (OAuth2 client-credentials authentication)
   - `GET /security/alerts_v2` (Microsoft Graph Security Alerts v2)
-  - `POST /security/runHuntingQuery` (advanced hunting drill-down, only for alerts whose process evidences name a child
-    tool and no implant, alerts with device evidence only such as custom detections, or antivirus alerts with no
-    prevented evidence)
+  - `POST /security/runHuntingQuery` (advanced hunting on `AlertEvidence` and the device event tables, only for alerts
+    whose own evidence does not name an implant for each process, and for antivirus alerts with no prevented evidence)
 - Reference: [Microsoft Graph permissions reference](https://learn.microsoft.com/en-us/graph/permissions-reference) and
   [alerts v2](https://learn.microsoft.com/en-us/graph/api/resources/security-alert).
 
@@ -213,26 +245,11 @@ graph query, and the matching decisions. A common cause of "nothing detected" is
 
 ## Additional information
 
-- The collector only reads recent activity (a 45-minute sliding window); it is designed to validate expectations shortly
-  after an inject runs, not to back-fill historical data.
-- Only `File` and `Process` evidence types are considered when correlating alerts with the implant process tree.
-- Process evidences of one alert are chained by device, `processId` / `parentProcessId` and the parent creation time:
-  a child tool (`reg.exe`, `cmd.exe`) whose ancestor is the implant matches the implant's `parent_process_name`. A file
-  evidence whose name or path contains the implant name counts as a process-name hit. When an alert carries only
-  child-tool process evidence, the collector reads its ancestry with one advanced hunting query on `DeviceProcessEvents`
-  (same device and process id, a 4-minute window around the process creation, at most 50 queries per fetch). A failed
-  drill-down postpones the expectations to the next cycle, never a "Not Detected" verdict. Hostname and IP addresses
-  alone never match.
-- An alert with device evidence only (a custom detection rule maps device, user or mailbox entities, never a process)
-  is drilled down by device and time: one advanced hunting query on `DeviceProcessEvents` for its `mdeDeviceId`, in its
-  `firstActivityDateTime` .. `lastActivityDateTime` window widened by 2 minutes on each side (at most the 6 hours before
-  the last activity). The query reduces the file, parent and grandparent columns to one row per OpenAEV implant name,
-  ordered by that implant's latest activity, and keeps at most 500 names (a cap reached is logged with the alert id).
-  The implant name of the expected inject must be in those rows: the host and the time alone never match. Identical
-  queries run once per fetch and share the 50-query cap.
+- An alert is read whatever its triage status and creation date, as long as it was updated since the oldest pending
+  expectation. For an alert active for a long time, the 6 hours before its latest activity are read.
 - Microsoft Graph can serve the evidence of a Defender Antivirus block as `detected` only. When an alert whose
   `detectionSource` is `antivirus` carries no prevented evidence, the collector reads the `Blocked` or `Prevented`
   process and file rows of that alert in the `AlertEvidence` hunting table. Each row counts as one prevented evidence
-  and must match the expectation by itself.
+  and must match the expectation by itself, or through its own ancestors when it is a process.
 - The required Microsoft permissions and endpoints reflect the current implementation. Microsoft may change its API over
   time, so always confirm against the official documentation before deploying.

@@ -85,7 +85,7 @@ class TestBlockedHuntingFixture(unittest.TestCase):
             session.post.call_args.args[0].endswith("/security/runHuntingQuery")
         )
         self.assertIn(
-            'AlertId == "da637000000000000000_1"',
+            'AlertId in ("da637000000000000000_1")',
             session.post.call_args.kwargs["json"]["Query"],
         )
         self.assertEqual(len(alert.hunting_blocked_evidences), 1)
