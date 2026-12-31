@@ -9,28 +9,6 @@ from pyoaev.exceptions import OpenAEVUpdateError
 ENTERPRISE_ATTACK_URI = (
     "https://github.com/mitre/cti/raw/master/enterprise-attack/enterprise-attack.json"
 )
-# Canonical Enterprise ATT&CK matrix order, keyed by tactic short name. Sent as
-# phase_order so the platform renders tactics left-to-right instead of breaking
-# the phase_order=0 tie alphabetically.
-ATTACK_TACTIC_ORDER = {
-    "reconnaissance": 0,
-    "resource-development": 1,
-    "initial-access": 2,
-    "execution": 3,
-    "persistence": 4,
-    "privilege-escalation": 5,
-    "defense-evasion": 6,
-    "credential-access": 7,
-    "discovery": 8,
-    "lateral-movement": 9,
-    "collection": 10,
-    "command-and-control": 11,
-    "exfiltration": 12,
-    "impact": 13,
-}
-# Tactics absent from ATTACK_TACTIC_ORDER are ordered after the known matrix
-# instead of at the front (order 0).
-UNKNOWN_TACTIC_ORDER = max(ATTACK_TACTIC_ORDER.values()) + 1
 # The platform answers 409 while another attack pattern upsert runs for the tenant
 CONFLICT_MAX_ATTEMPTS = 5
 # Doubled after each attempt: 10, 20, 40 then 80 seconds
@@ -49,7 +27,22 @@ class OpenAEVMitre(CollectorDaemon):
         )
         self.session = requests.Session()
 
-    def _kill_chain_phases(self, tactics):
+    def _tactic_order(self, matrices):
+        """Maps each tactic STIX id to its position in the matrix published by MITRE,
+        so that an ATT&CK release adding or renaming a tactic needs no change here."""
+        order = {}
+        for matrix in matrices:
+            for tactic_id in matrix.get("tactic_refs", []):
+                order.setdefault(tactic_id, len(order))
+        if not order:
+            self.logger.warning(
+                "No tactic order found in the ATT&CK bundle, "
+                "the platform applies its default order"
+            )
+        return order
+
+    def _kill_chain_phases(self, tactics, matrices):
+        tactic_order = self._tactic_order(matrices)
         kill_chain_name = "mitre-attack"
         kill_chain_phases = []
         for tactic in tactics:
@@ -69,10 +62,12 @@ class OpenAEVMitre(CollectorDaemon):
                 "phase_shortname": phase_shortname,
                 "phase_name": phase_name,
                 "phase_description": phase_description,
-                "phase_order": ATTACK_TACTIC_ORDER.get(
-                    phase_shortname, UNKNOWN_TACTIC_ORDER
-                ),
             }
+            if tactic_order:
+                # A tactic outside the matrix goes after the known ones
+                kill_chain_phase["phase_order"] = tactic_order.get(
+                    phase_stix_id, len(tactic_order)
+                )
             kill_chain_phases.append(kill_chain_phase)
         result = self.api.kill_chain_phase.upsert(kill_chain_phases)
         return result
@@ -152,6 +147,7 @@ class OpenAEVMitre(CollectorDaemon):
 
         enterprise_attack = response.json()
         objects = enterprise_attack.get("objects")
+        matrices = []
         tactics = []
         attack_patterns = []
         relationships = []
@@ -160,6 +156,12 @@ class OpenAEVMitre(CollectorDaemon):
             object_type = item.get("type")
             if object_type == "attack-pattern" and not item.get("revoked"):
                 attack_patterns.append(item)
+            if (
+                object_type == "x-mitre-matrix"
+                and not item.get("revoked")
+                and not item.get("x_mitre_deprecated")
+            ):
+                matrices.append(item)
             if object_type == "x-mitre-tactic":
                 tactics.append(item)
             if (
@@ -168,7 +170,7 @@ class OpenAEVMitre(CollectorDaemon):
             ):
                 relationships.append(item)
         # Sync kill chain phases
-        kill_chain_phases = self._kill_chain_phases(tactics)
+        kill_chain_phases = self._kill_chain_phases(tactics, matrices)
         # Sync attack patterns
         self._attack_patterns(attack_patterns, kill_chain_phases, relationships)
 

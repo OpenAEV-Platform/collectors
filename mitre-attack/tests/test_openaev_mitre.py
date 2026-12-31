@@ -69,7 +69,13 @@ def _stix_bundle(parent_count, child_count):
                 "target_ref": parent["id"],
             }
         )
-    return {"objects": tactics + children + parents + relationships}
+    matrix = {
+        "type": "x-mitre-matrix",
+        "id": "x-mitre-matrix--enterprise",
+        "name": "Enterprise ATT&CK",
+        "tactic_refs": [tactic["id"] for tactic in tactics],
+    }
+    return {"objects": tactics + children + parents + relationships + [matrix]}
 
 
 def _configuration(batch_size=None):
@@ -236,9 +242,7 @@ class AttackPatternBatchingTest(TestCase):
         )
 
 
-# Enterprise ATT&CK matrix, left to right. The platform sorts kill chain phases by
-# phase_order and breaks ties alphabetically, so a missing order renders Collection
-# before Reconnaissance.
+# Enterprise ATT&CK matrix, left to right, as published by MITRE in December 2026.
 ATTACK_MATRIX_ORDER = [
     "reconnaissance",
     "resource-development",
@@ -246,7 +250,8 @@ ATTACK_MATRIX_ORDER = [
     "execution",
     "persistence",
     "privilege-escalation",
-    "defense-evasion",
+    "stealth",
+    "defense-impairment",
     "credential-access",
     "discovery",
     "lateral-movement",
@@ -268,26 +273,102 @@ def _tactic(shortname):
     }
 
 
+def _matrix(shortnames, **attributes):
+    return {
+        "type": "x-mitre-matrix",
+        "id": "x-mitre-matrix--enterprise",
+        "name": "Enterprise ATT&CK",
+        "tactic_refs": [f"x-mitre-tactic--{name}" for name in shortnames],
+        **attributes,
+    }
+
+
+def _upserted_phases(collector):
+    return collector.api.kill_chain_phase.upsert.call_args.args[0]
+
+
+def _upserted_order(collector):
+    return {
+        phase["phase_shortname"]: phase["phase_order"]
+        for phase in _upserted_phases(collector)
+    }
+
+
 class KillChainPhaseOrderTest(TestCase):
-    def test_tactics_are_upserted_in_the_canonical_matrix_order(self):
+    def test_tactics_are_upserted_in_the_order_of_the_matrix(self):
         # -- PREPARE --
-        # Reverse of the matrix, plus a tactic the map does not know yet.
-        shortnames = list(reversed(ATTACK_MATRIX_ORDER)) + ["not-in-the-matrix"]
+        # The tactics come in reverse order and before the matrix.
+        tactics = [_tactic(name) for name in reversed(ATTACK_MATRIX_ORDER)]
         collector = _collector(
-            bundle={"objects": [_tactic(name) for name in shortnames]}
+            bundle={"objects": tactics + [_matrix(ATTACK_MATRIX_ORDER)]}
         )
 
         # -- EXECUTE --
         collector._process_message()
 
         # -- ASSERT --
-        phases = collector.api.kill_chain_phase.upsert.call_args.args[0]
-        order = {phase["phase_shortname"]: phase["phase_order"] for phase in phases}
         self.assertEqual(
             {name: index for index, name in enumerate(ATTACK_MATRIX_ORDER)},
-            {name: order[name] for name in ATTACK_MATRIX_ORDER},
+            _upserted_order(collector),
         )
-        self.assertGreater(order["not-in-the-matrix"], order["impact"])
+
+    def test_a_tactic_outside_the_matrix_goes_after_the_known_ones(self):
+        # -- PREPARE --
+        shortnames = ["not-in-the-matrix"] + ATTACK_MATRIX_ORDER
+        collector = _collector(
+            bundle={
+                "objects": [_matrix(ATTACK_MATRIX_ORDER)]
+                + [_tactic(name) for name in shortnames]
+            }
+        )
+
+        # -- EXECUTE --
+        collector._process_message()
+
+        # -- ASSERT --
+        order = _upserted_order(collector)
+        self.assertEqual(len(ATTACK_MATRIX_ORDER), order.pop("not-in-the-matrix"))
+        self.assertEqual(len(ATTACK_MATRIX_ORDER) - 1, max(order.values()))
+
+    def test_a_revoked_or_deprecated_matrix_is_ignored(self):
+        # -- PREPARE --
+        collector = _collector(
+            bundle={
+                "objects": [
+                    _matrix(["impact", "execution"], revoked=True),
+                    _matrix(["impact", "execution"], x_mitre_deprecated=True),
+                    _matrix(["execution", "impact"]),
+                    _tactic("impact"),
+                    _tactic("execution"),
+                ]
+            }
+        )
+
+        # -- EXECUTE --
+        collector._process_message()
+
+        # -- ASSERT --
+        self.assertEqual({"execution": 0, "impact": 1}, _upserted_order(collector))
+
+    def test_a_bundle_without_a_matrix_is_imported_without_an_order(self):
+        # -- PREPARE --
+        bundle = _stix_bundle(parent_count=150, child_count=100)
+        bundle["objects"] = [
+            item for item in bundle["objects"] if item["type"] != "x-mitre-matrix"
+        ]
+        collector = _collector(bundle=bundle)
+        collector.logger = MagicMock()
+
+        # -- EXECUTE --
+        collector._process_message()
+
+        # -- ASSERT --
+        phases = _upserted_phases(collector)
+        self.assertEqual(3, len(phases))
+        for phase in phases:
+            self.assertNotIn("phase_order", phase)
+        collector.logger.warning.assert_called_once()
+        self.assertEqual(3, len(_upserted_batches(collector)))
 
 
 class BatchFailureTest(TestCase):
