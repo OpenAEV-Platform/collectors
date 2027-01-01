@@ -1,0 +1,21 @@
+openaev:
+  url: "http://localhost:8080"
+  token: "ChangeMe"
+
+collector:
+  id: "google-secops--ChangeMe"
+#  name: "Google SecOps"
+#  period: "PT2M"
+#  log_level: "error"
+
+source:
+  project_id: "ChangeMe"
+  customer_id: "ChangeMe"
+#  region: "us"
+  console_url: "https://ChangeMe.backstory.chronicle.security"
+#  service_account_key: ""
+#  impersonate_service_account: ""
+#  time_window: "PT1H"
+#  detection_wait: "PT2H"
+#  expectation_batch_size: 50
+#  max_searches_per_cycle: 20
